@@ -61,6 +61,13 @@ class MainWindow(QMainWindow):
         width = min(1200, max(720, available.width() - 120))
         height = min(760, max(520, available.height() - 150))
         self.resize(width, height)
+        self.center_on_current_screen()
+
+    def center_on_current_screen(self) -> None:
+        """Place the native window after the window manager has created it."""
+
+        screen = QGuiApplication.screenAt(QCursor.pos()) or self.screen()
+        available = screen.availableGeometry()
         self.move(available.center() - self.rect().center())
 
     def _build_central_widget(self) -> None:

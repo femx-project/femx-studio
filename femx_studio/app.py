@@ -61,6 +61,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     window = MainWindow()
     window.show()
+    # XWayland window managers can ignore a position requested before the
+    # native window exists and leave it at their off-screen staging location.
+    QTimer.singleShot(100, window.center_on_current_screen)
     exit_code = application.exec()
     sigint_timer.stop()
     return exit_code
