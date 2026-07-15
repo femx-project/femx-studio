@@ -6,10 +6,12 @@ import numpy as np
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QCursor, QGuiApplication
+from PySide6.QtWidgets import QFileDialog, QToolButton
 from vtk import vtkCutter, vtkPLYWriter, vtkSTLWriter
 from vtk.util.numpy_support import vtk_to_numpy
 
 from femx_studio.gui import MainWindow, VtkSurfaceView
+from femx_studio.gui.main_window import _configure_file_dialog
 from femx_studio.model import BoundarySource
 from tests.helpers import capped_cylinder_surface, open_cylinder_surface
 
@@ -70,6 +72,29 @@ def test_main_window_loads_ply(qtbot, tmp_path: Path) -> None:
     assert window.vtk_view.surface is window.session.surface
     assert window.import_panel.path_edit.text() == str(path.resolve())
     assert window.validation_panel.status_value.text() == "Ready for volume meshing"
+
+
+def test_file_dialog_uses_bright_custom_navigation_icons(qtbot) -> None:
+    dialog = QFileDialog()
+    qtbot.addWidget(dialog)
+
+    _configure_file_dialog(dialog)
+
+    assert dialog.testOption(QFileDialog.Option.DontUseNativeDialog)
+    for object_name in ("backButton", "forwardButton", "toParentButton"):
+        button = dialog.findChild(QToolButton, object_name)
+        assert button is not None
+        assert button.iconSize().width() == 22
+        image = button.icon().pixmap(button.iconSize()).toImage()
+        colors = (
+            image.pixelColor(x_coordinate, y_coordinate)
+            for x_coordinate in range(image.width())
+            for y_coordinate in range(image.height())
+        )
+        assert any(
+            color.alpha() > 0 and color.green() > 220 and color.blue() > 240
+            for color in colors
+        )
 
 
 def test_vtk_view_maps_boundary_metadata_to_cell_colors(qtbot) -> None:

@@ -10,12 +10,17 @@ DARK_STYLE_SHEET = """
 QWidget {
     background-color: #16191d;
     color: #e8eaed;
-    selection-background-color: #6f9f30;
+    selection-background-color: #536bd6;
     selection-color: #ffffff;
 }
 
 QMainWindow#mainWindow {
-    background-color: #0e1012;
+    background-color: #000000;
+    border: 1px solid #000000;
+}
+
+QSplitter#mainSplitter {
+    border: 1px solid #000000;
 }
 
 QWidget#workflowTools,
@@ -72,7 +77,7 @@ QDoubleSpinBox:hover {
 QLineEdit:focus,
 QComboBox:focus,
 QDoubleSpinBox:focus {
-    border: 1px solid #9bdc45;
+    border: 1px solid #67d9ff;
 }
 
 QLineEdit:disabled,
@@ -94,7 +99,7 @@ QComboBox QAbstractItemView {
     background-color: #22262b;
     color: #f1f3f5;
     border: 1px solid #414852;
-    selection-background-color: #6f9f30;
+    selection-background-color: #536bd6;
 }
 
 QPushButton {
@@ -126,9 +131,12 @@ QPushButton#applyPlaneCutButton,
 QPushButton#capAllOpeningsButton,
 QPushButton#applyBoundaryButton,
 QPushButton#generateMeshButton {
-    background-color: #7fb63b;
-    color: #11150d;
-    border-color: #9bdc45;
+    background: qlineargradient(
+        x1: 0, y1: 0, x2: 1, y2: 0,
+        stop: 0 #43cfff, stop: 0.52 #4f7cff, stop: 1 #9467ff
+    );
+    color: #ffffff;
+    border-color: #79dcff;
     font-weight: 600;
 }
 
@@ -137,8 +145,11 @@ QPushButton#applyPlaneCutButton:hover,
 QPushButton#capAllOpeningsButton:hover,
 QPushButton#applyBoundaryButton:hover,
 QPushButton#generateMeshButton:hover {
-    background-color: #93cf43;
-    border-color: #b5ed72;
+    background: qlineargradient(
+        x1: 0, y1: 0, x2: 1, y2: 0,
+        stop: 0 #68ddff, stop: 0.52 #688dff, stop: 1 #aa7cff
+    );
+    border-color: #c1abff;
 }
 
 QPushButton#importButton:pressed,
@@ -146,7 +157,10 @@ QPushButton#applyPlaneCutButton:pressed,
 QPushButton#capAllOpeningsButton:pressed,
 QPushButton#applyBoundaryButton:pressed,
 QPushButton#generateMeshButton:pressed {
-    background-color: #648f2f;
+    background: qlineargradient(
+        x1: 0, y1: 0, x2: 1, y2: 0,
+        stop: 0 #2ea4d0, stop: 0.52 #3e61cc, stop: 1 #744cc9
+    );
 }
 
 QPushButton#importButton:disabled,
@@ -154,9 +168,9 @@ QPushButton#applyPlaneCutButton:disabled,
 QPushButton#capAllOpeningsButton:disabled,
 QPushButton#applyBoundaryButton:disabled,
 QPushButton#generateMeshButton:disabled {
-    background-color: #2b3425;
-    color: #6e7668;
-    border-color: #39462e;
+    background: #282d45;
+    color: #72798f;
+    border-color: #373e5c;
 }
 
 QTableWidget {
@@ -174,7 +188,7 @@ QTableWidget::item {
 }
 
 QTableWidget::item:selected {
-    background-color: #557d2c;
+    background-color: #4f64c8;
     color: #ffffff;
 }
 
@@ -216,8 +230,11 @@ QMenu::item {
 }
 
 QMenu::item:selected {
-    background-color: #7fb63b;
-    color: #11150d;
+    background: qlineargradient(
+        x1: 0, y1: 0, x2: 1, y2: 0,
+        stop: 0 #43cfff, stop: 0.55 #4f7cff, stop: 1 #9467ff
+    );
+    color: #ffffff;
 }
 
 QMenu::separator {
@@ -243,8 +260,8 @@ QToolButton {
 }
 
 QToolButton:hover {
-    background-color: #30353d;
-    border-color: #454b54;
+    background-color: #303747;
+    border-color: #67d9ff;
 }
 
 QToolButton:disabled {
@@ -262,13 +279,37 @@ QScrollArea {
     border: 0;
 }
 
+QFileDialog {
+    background-color: #0d0f12;
+    border: 1px solid #000000;
+}
+
+QFileDialog QToolButton {
+    min-width: 27px;
+    min-height: 27px;
+    padding: 2px;
+    background-color: #282d35;
+    border: 1px solid #424a56;
+    border-radius: 4px;
+}
+
+QFileDialog QToolButton:hover {
+    background-color: #333a47;
+    border-color: #67d9ff;
+}
+
+QFileDialog QToolButton:pressed {
+    background-color: #202633;
+    border-color: #9a7cff;
+}
+
 QSplitter::handle {
     background-color: #0f1114;
     width: 3px;
 }
 
 QSplitter::handle:hover {
-    background-color: #9bdc45;
+    background-color: #67d9ff;
 }
 
 QScrollBar:vertical {
@@ -328,8 +369,8 @@ def apply_dark_theme(application: QApplication) -> None:
         QPalette.ColorRole.Button: "#2b2f36",
         QPalette.ColorRole.ButtonText: "#eef0f3",
         QPalette.ColorRole.BrightText: "#ffffff",
-        QPalette.ColorRole.Link: "#a8e85a",
-        QPalette.ColorRole.Highlight: "#6f9f30",
+        QPalette.ColorRole.Link: "#72ddff",
+        QPalette.ColorRole.Highlight: "#536bd6",
         QPalette.ColorRole.HighlightedText: "#ffffff",
         QPalette.ColorRole.PlaceholderText: "#737a84",
     }

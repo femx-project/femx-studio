@@ -4,15 +4,28 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction, QCursor, QGuiApplication, QKeySequence
+from PySide6.QtCore import QPointF, QSize, Qt
+from PySide6.QtGui import (
+    QAction,
+    QColor,
+    QCursor,
+    QGuiApplication,
+    QIcon,
+    QKeySequence,
+    QPainter,
+    QPen,
+    QPixmap,
+    QPolygonF,
+)
 from PySide6.QtWidgets import (
+    QDialog,
     QFileDialog,
     QMainWindow,
     QMessageBox,
     QScrollArea,
     QSplitter,
     QToolBar,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -27,6 +40,48 @@ from femx_studio.gui.panels import (
 )
 from femx_studio.gui.session import StudioSession
 from femx_studio.gui.vtk_view import VtkSurfaceView
+
+
+def _navigation_icon(direction: str) -> QIcon:
+    """Draw a bright navigation chevron that remains visible on dark dialogs."""
+
+    vertices = {
+        "back": ((15.0, 4.0), (7.0, 11.0), (15.0, 18.0)),
+        "forward": ((7.0, 4.0), (15.0, 11.0), (7.0, 18.0)),
+        "parent": ((4.0, 15.0), (11.0, 7.0), (18.0, 15.0)),
+    }
+    points = QPolygonF([QPointF(x, y) for x, y in vertices[direction]])
+    pixmap = QPixmap(22, 22)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    for color, width in (
+        (QColor(65, 195, 255, 105), 5.0),
+        (QColor("#e8faff"), 2.2),
+    ):
+        pen = QPen(color, width)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(pen)
+        painter.drawPolyline(points)
+    painter.end()
+    return QIcon(pixmap)
+
+
+def _configure_file_dialog(dialog: QFileDialog) -> None:
+    """Use the styled Qt dialog and high-contrast navigation controls."""
+
+    dialog.setOption(QFileDialog.Option.DontUseNativeDialog, True)
+    icons = {
+        "backButton": _navigation_icon("back"),
+        "forwardButton": _navigation_icon("forward"),
+        "toParentButton": _navigation_icon("parent"),
+    }
+    for object_name, icon in icons.items():
+        button = dialog.findChild(QToolButton, object_name)
+        if button is not None:
+            button.setIcon(icon)
+            button.setIconSize(QSize(22, 22))
 
 
 class MainWindow(QMainWindow):
@@ -177,24 +232,38 @@ class MainWindow(QMainWindow):
         self.session.status_message.connect(self.statusBar().showMessage)
 
     def _choose_surface(self) -> None:
-        path, _selected_filter = QFileDialog.getOpenFileName(
+        dialog = QFileDialog(
             self,
             "Open vessel surface",
             "",
             "Surface files (*.stl *.ply);;STL files (*.stl);;"
             "PLY files (*.ply);;All files (*)",
         )
+        dialog.setFileMode(QFileDialog.FileMode.ExistingFile)
+        dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptOpen)
+        _configure_file_dialog(dialog)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        selected_files = dialog.selectedFiles()
+        path = selected_files[0] if selected_files else ""
         if path:
             self.import_panel.set_source_path(path)
             self.load_surface(path, self.import_panel.length_unit)
 
     def _choose_mesh_output(self) -> None:
-        path, _selected_filter = QFileDialog.getSaveFileName(
+        dialog = QFileDialog(
             self,
             "Save volume mesh",
             self.meshing_panel.output_path,
             "Gmsh mesh (*.msh);;All files (*)",
         )
+        dialog.setFileMode(QFileDialog.FileMode.AnyFile)
+        dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
+        _configure_file_dialog(dialog)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        selected_files = dialog.selectedFiles()
+        path = selected_files[0] if selected_files else ""
         if path:
             output = Path(path)
             if not output.suffix:

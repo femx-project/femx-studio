@@ -14,7 +14,9 @@ def test_dark_theme_sets_fusion_palette_and_widget_styles(qapp) -> None:
         palette = qapp.palette()
         assert palette.color(QPalette.ColorRole.Window).name() == "#16191d"
         assert palette.color(QPalette.ColorRole.WindowText).name() == "#e8eaed"
-        assert palette.color(QPalette.ColorRole.Highlight).name() == "#6f9f30"
+        assert palette.color(QPalette.ColorRole.Highlight).name() == "#536bd6"
+        assert "stop: 0 #43cfff" in qapp.styleSheet()
+        assert "stop: 1 #9467ff" in qapp.styleSheet()
         assert qapp.styleSheet() == DARK_STYLE_SHEET
     finally:
         qapp.setPalette(previous_palette)
