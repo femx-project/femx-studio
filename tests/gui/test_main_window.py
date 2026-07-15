@@ -81,6 +81,7 @@ def test_main_window_uses_black_client_title_bar(qtbot) -> None:
     window.show()
 
     assert window.windowFlags() & Qt.WindowType.FramelessWindowHint
+    assert not window.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
     assert window.window_title_bar.objectName() == "windowTitleBar"
     assert window.window_title_bar.title_label.text() == window.windowTitle()
     assert window.window_title_bar.close_button.objectName() == "windowCloseButton"
@@ -90,6 +91,8 @@ def test_main_window_uses_black_client_title_bar(qtbot) -> None:
     ]
     assert not window.mask().contains(QPoint(0, 0))
     assert window.mask().contains(window.rect().center())
+    assert window.main_splitter.handleWidth() == 3
+    assert window.main_splitter.opaqueResize()
 
     controller = window.window_frame_controller
     resize_points = {

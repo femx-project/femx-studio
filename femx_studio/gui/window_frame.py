@@ -160,7 +160,6 @@ class FramelessWindowController(QObject):
         self._override_cursor_active = False
 
         window.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
-        window.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         window.setMouseTracking(True)
         for child in window.findChildren(QWidget):
             child.setMouseTracking(True)

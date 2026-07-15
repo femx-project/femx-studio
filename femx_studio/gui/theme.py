@@ -36,6 +36,7 @@ QLabel#windowTitleLabel {
 }
 
 QSplitter#mainSplitter {
+    background-color: #0f1114;
     border: 1px solid #000000;
 }
 
@@ -320,12 +321,13 @@ QFileDialog QToolButton:pressed {
     border-color: #9a7cff;
 }
 
-QSplitter::handle {
+QSplitter#mainSplitter::handle {
     background-color: #0f1114;
     width: 3px;
+    margin: 0;
 }
 
-QSplitter::handle:hover {
+QSplitter#mainSplitter::handle:hover {
     background-color: #67d9ff;
 }
 
