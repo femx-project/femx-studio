@@ -106,9 +106,9 @@ def _triangulate_loop(surface: SurfaceModel, opening: OpeningLoop) -> np.ndarray
     scale = max(float(np.ptp(projected, axis=0).max()), 1.0)
     area_tolerance = scale * scale * np.finfo(float).eps * 100.0
 
-    remaining = list(range(opening.num_edges))
-    triangles: list[tuple[int, int, int]] = []
-    while len(remaining) > 3:
+    def ear_candidates(
+        remaining: tuple[int, ...],
+    ) -> Iterable[tuple[int, tuple[int, int, int]]]:
         candidates: list[tuple[float, int, tuple[int, int, int]]] = []
         for position, current in enumerate(remaining):
             previous = remaining[position - 1]
@@ -124,17 +124,16 @@ def _triangulate_loop(surface: SurfaceModel, opening: OpeningLoop) -> np.ndarray
                     double_area,
                     position,
                     (
-                        int(point_ids[previous]),
-                        int(point_ids[current]),
-                        int(point_ids[following_index]),
+                        previous,
+                        current,
+                        following_index,
                     ),
                 )
             )
 
-        selected: tuple[float, int, tuple[int, int, int]] | None = None
         remaining_array = np.asarray(remaining, dtype=np.int64)
         for candidate in sorted(candidates, key=lambda item: (-item[0], item[1])):
-            _, position, _ = candidate
+            _, position, triangle = candidate
             previous = remaining[position - 1]
             current = remaining[position]
             following_index = remaining[(position + 1) % len(remaining)]
@@ -165,28 +164,68 @@ def _triangulate_loop(surface: SurfaceModel, opening: OpeningLoop) -> np.ndarray
                 )
                 if contains_vertex:
                     continue
-            selected = candidate
-            break
+            yield position, triangle
+
+    remaining = list(range(opening.num_edges))
+    triangles: list[tuple[int, int, int]] = []
+    # Keep the fast greedy path for the large outer portion of the polygon.
+    # For the final vertices, allow ear choices to be revisited: always taking
+    # the largest available ear can strand a nearly collinear final triangle
+    # even though another valid triangulation exists.
+    tail_size = 24
+    while len(remaining) > tail_size:
+        selected = next(ear_candidates(tuple(remaining)), None)
 
         if selected is None:
             raise CapGenerationError(
                 "opening loop cannot be triangulated without degenerate triangles"
             )
-        _, position, triangle = selected
-        triangles.append(triangle)
+        position, local_triangle = selected
+        triangles.append(
+            tuple(int(point_ids[index]) for index in local_triangle)
+        )
         del remaining[position]
 
-    final = tuple(int(point_ids[index]) for index in remaining)
-    final_coordinates = coordinates[np.asarray(remaining, dtype=np.int64)]
-    final_double_area = np.linalg.norm(
-        np.cross(
-            final_coordinates[1] - final_coordinates[0],
-            final_coordinates[2] - final_coordinates[0],
+    failed_states: set[tuple[int, ...]] = set()
+
+    def triangulate_tail(
+        state: tuple[int, ...],
+    ) -> tuple[tuple[int, int, int], ...] | None:
+        if state in failed_states:
+            return None
+        if len(state) == 3:
+            final_coordinates = coordinates[np.asarray(state, dtype=np.int64)]
+            final_double_area = np.linalg.norm(
+                np.cross(
+                    final_coordinates[1] - final_coordinates[0],
+                    final_coordinates[2] - final_coordinates[0],
+                )
+            )
+            if final_double_area <= 2.0 * area_tolerance:
+                failed_states.add(state)
+                return None
+            return (
+                tuple(int(point_ids[index]) for index in state),
+            )
+
+        for position, local_triangle in ear_candidates(state):
+            following = state[:position] + state[position + 1 :]
+            following_triangles = triangulate_tail(following)
+            if following_triangles is not None:
+                triangle = tuple(
+                    int(point_ids[index]) for index in local_triangle
+                )
+                return (triangle, *following_triangles)
+
+        failed_states.add(state)
+        return None
+
+    tail = triangulate_tail(tuple(remaining))
+    if tail is None:
+        raise CapGenerationError(
+            "opening loop cannot be triangulated without degenerate triangles"
         )
-    )
-    if final_double_area <= 2.0 * area_tolerance:
-        raise CapGenerationError("cap triangulation produced a degenerate final triangle")
-    triangles.append(final)
+    triangles.extend(tail)
 
     result = np.asarray(triangles, dtype=np.int64)
     if len(result) != opening.num_edges - 2:
@@ -238,7 +277,7 @@ def _make_poly_data(
     boundary_ids: np.ndarray,
 ) -> vtkPolyData:
     points = vtkPoints()
-    points.DeepCopy(source.poly_data.GetPoints())
+    points.SetData(numpy_to_vtk(source.points(), deep=True))
 
     polygons = vtkCellArray()
     offsets = np.arange(0, 3 * (len(triangles) + 1), 3, dtype=np.int64)

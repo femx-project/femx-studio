@@ -124,24 +124,40 @@ def cut_surface_with_plane(
         raise SurfaceCutError("normal must not be zero")
     plane_normal /= normal_length
 
-    input_points = surface.points()
+    # VTK readers commonly retain PLY/STL coordinates as float32. Promote
+    # before interpolation so cut points remain on the requested plane even
+    # when an edge is nearly parallel to it.
+    input_points = np.asarray(surface.points(), dtype=np.float64)
     input_triangles = surface.triangles()
     input_labels = surface.boundary_ids()
-    signed_distances = (input_points - plane_origin) @ plane_normal
+    validation_scale = max(float(np.ptp(input_points, axis=0).max()), 1.0)
+    area_tolerance = (
+        validation_scale * validation_scale * np.finfo(float).eps * 100.0
+    )
+    # Match the length scale implied by validation's area tolerance. Without
+    # this, a plane passing extremely close to an existing vertex can create a
+    # numerically degenerate sliver. Project near-plane vertices onto the plane
+    # instead of deleting those slivers afterward, which would leave a folded
+    # or non-planar opening boundary.
+    tolerance = np.sqrt(2.0 * area_tolerance)
+    geometric_distances = (input_points - plane_origin) @ plane_normal
+    near_plane = np.abs(geometric_distances) <= tolerance
+    clipping_points = input_points.copy()
+    clipping_points[near_plane] -= (
+        geometric_distances[near_plane, np.newaxis]
+        * plane_normal[np.newaxis, :]
+    )
+    signed_distances = geometric_distances.copy()
+    signed_distances[near_plane] = 0.0
     if not keep_positive:
         signed_distances *= -1.0
 
-    scale = max(float(np.ptp(input_points, axis=0).max()), 1.0)
-    # Match the length scale implied by validation's area tolerance. Without
-    # this, a plane passing extremely close to an existing vertex can create a
-    # numerically degenerate sliver that validation correctly rejects later.
-    tolerance = scale * np.sqrt(np.finfo(float).eps * 100.0)
     if not np.any(signed_distances > tolerance) or not np.any(
         signed_distances < -tolerance
     ):
         raise SurfaceCutError("cut plane does not intersect the surface")
 
-    points = [point.copy() for point in input_points]
+    points = [point.copy() for point in clipping_points]
     edge_intersections: dict[tuple[int, int], int] = {}
     output_triangles: list[tuple[int, int, int]] = []
     output_labels: list[int] = []
@@ -158,8 +174,8 @@ def cut_surface_with_plane(
         if edge in edge_intersections:
             return edge_intersections[edge]
         fraction = first_distance / (first_distance - second_distance)
-        coordinate = input_points[first] + fraction * (
-            input_points[second] - input_points[first]
+        coordinate = clipping_points[first] + fraction * (
+            clipping_points[second] - clipping_points[first]
         )
         point_id = len(points)
         points.append(coordinate)
@@ -236,7 +252,6 @@ def cut_surface_with_plane(
         np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]),
         axis=1,
     )
-    area_tolerance = scale * scale * np.finfo(float).eps * 100.0
     nondegenerate = double_areas > 2.0 * area_tolerance
     num_discarded_degenerate_triangles = int(np.count_nonzero(~nondegenerate))
     triangle_array = triangle_array[nondegenerate]

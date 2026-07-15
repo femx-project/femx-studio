@@ -174,17 +174,16 @@ def test_invalid_cut_error_reports_topology_counts(monkeypatch) -> None:
         )
 
 
-def test_discards_numerical_sliver_created_next_to_cut_plane() -> None:
+def test_snaps_near_plane_vertex_instead_of_creating_numerical_sliver() -> None:
     source = surface_from_triangles(
         [
-            (1.0, 0.0, 0.0),
+            (3.1e-7, 0.0, 0.0),
             (1.0, 1.0, 0.0),
             (1.0, 0.0, 1.0),
-            (3.1e-7, 0.0, 0.0),
             (-1.0, 1.0, 0.0),
             (-1.0, 0.0, 1.0),
         ],
-        [(0, 1, 2), (3, 4, 5)],
+        [(0, 1, 2), (0, 3, 4)],
     )
 
     result = cut_surface_with_plane(
@@ -194,8 +193,9 @@ def test_discards_numerical_sliver_created_next_to_cut_plane() -> None:
     )
 
     assert result.output_num_triangles == 1
-    assert result.num_discarded_degenerate_triangles == 1
+    assert result.num_discarded_degenerate_triangles == 0
     assert result.validation.num_degenerate_triangles == 0
+    assert result.surface.points()[0, 0] == pytest.approx(0.0, abs=1.0e-15)
 
 
 def test_keeps_largest_region_when_winding_surface_crosses_plane_repeatedly() -> None:

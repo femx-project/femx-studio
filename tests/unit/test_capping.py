@@ -4,8 +4,19 @@ import numpy as np
 import pytest
 
 from femx_studio.model import BoundarySource, BoundaryType
-from femx_studio.processing import CapGenerationError, cap_openings, detect_openings
-from tests.helpers import capped_cylinder_surface, cylinder_surface, open_cylinder_surface
+from femx_studio.processing import (
+    CapGenerationError,
+    OpeningLoop,
+    cap_openings,
+    detect_openings,
+)
+from femx_studio.processing.capping import _triangulate_loop
+from tests.helpers import (
+    capped_cylinder_surface,
+    cylinder_surface,
+    open_cylinder_surface,
+    surface_from_triangles,
+)
 
 
 def test_caps_both_open_ends_with_separate_boundaries() -> None:
@@ -18,6 +29,7 @@ def test_caps_both_open_ends_with_separate_boundaries() -> None:
     assert result.created_boundary_ids == (1, 2)
     assert result.cap_triangle_counts == {1: 22, 2: 22}
     assert result.surface.num_points == original.num_points
+    assert np.array_equal(result.surface.points(), original.points())
     assert result.surface.num_triangles == 92
     assert result.validation.is_watertight
     assert result.validation.is_valid_for_meshing
@@ -52,6 +64,40 @@ def test_closed_surface_is_returned_without_new_boundaries() -> None:
     assert result.created_boundary_ids == ()
     assert result.cap_triangle_counts == {}
     assert result.validation.is_valid_for_meshing
+
+
+def test_triangulation_revisits_ear_choice_for_thin_loop() -> None:
+    xz_coordinates = (
+        (0.0, 0.0),
+        (2.382738751141e-5, 2.595590625962e-5),
+        (9.439449625093e-5, 1.032680370319e-4),
+        (9.638023273438e-5, 1.054432401691e-4),
+        (9.702699888734e-5, 1.061546697428e-4),
+    )
+    surface = surface_from_triangles(
+        [(x, 0.0, z) for x, z in xz_coordinates],
+        [(0, 1, 2)],
+    )
+    opening = OpeningLoop(
+        point_ids=tuple(range(5)),
+        perimeter=0.0,
+        approximate_area=1.0,
+        centroid=(0.0, 0.0, 0.0),
+        plane_normal=(0.0, 1.0, 0.0),
+    )
+
+    triangles = _triangulate_loop(surface, opening)
+    coordinates = surface.points()[triangles]
+    double_areas = np.linalg.norm(
+        np.cross(
+            coordinates[:, 1] - coordinates[:, 0],
+            coordinates[:, 2] - coordinates[:, 0],
+        ),
+        axis=1,
+    )
+
+    assert len(triangles) == 3
+    assert np.all(double_areas > 2.0 * np.finfo(float).eps * 100.0)
 
 
 def test_assigns_a_source_to_each_created_boundary() -> None:
