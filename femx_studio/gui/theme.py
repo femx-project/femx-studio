@@ -1,0 +1,342 @@
+"""Application-wide visual theme for femx-studio."""
+
+from __future__ import annotations
+
+from PySide6.QtGui import QColor, QPalette
+from PySide6.QtWidgets import QApplication
+
+
+DARK_STYLE_SHEET = """
+QWidget {
+    background-color: #17191d;
+    color: #e8eaed;
+    selection-background-color: #3478c9;
+    selection-color: #ffffff;
+}
+
+QMainWindow#mainWindow {
+    background-color: #111316;
+}
+
+QWidget#importPanel,
+QWidget#validationPanel,
+QWidget#cutPanel,
+QWidget#openingsPanel,
+QWidget#boundaryPanel,
+QWidget#meshingPanel {
+    background-color: #202328;
+    border: 1px solid #30353d;
+    border-radius: 7px;
+}
+
+QLabel {
+    background-color: transparent;
+}
+
+QLabel#panelTitle {
+    color: #ffffff;
+    font-size: 13px;
+    font-weight: 600;
+    padding: 0 0 3px 1px;
+}
+
+QLabel#validationStatus,
+QLabel#cutStatus,
+QLabel#openingsStatus,
+QLabel#meshingStatus {
+    color: #b7bdc7;
+}
+
+QLineEdit,
+QComboBox,
+QDoubleSpinBox {
+    min-height: 24px;
+    padding: 2px 7px;
+    background-color: #111317;
+    color: #f1f3f5;
+    border: 1px solid #3a4049;
+    border-radius: 4px;
+}
+
+QLineEdit:hover,
+QComboBox:hover,
+QDoubleSpinBox:hover {
+    border-color: #59616d;
+}
+
+QLineEdit:focus,
+QComboBox:focus,
+QDoubleSpinBox:focus {
+    border: 1px solid #4c93e6;
+}
+
+QLineEdit:disabled,
+QComboBox:disabled,
+QDoubleSpinBox:disabled {
+    background-color: #1b1e23;
+    color: #707782;
+    border-color: #2b3037;
+}
+
+QComboBox::drop-down,
+QDoubleSpinBox::up-button,
+QDoubleSpinBox::down-button {
+    background-color: #292d34;
+    border: 0;
+}
+
+QComboBox QAbstractItemView {
+    background-color: #202328;
+    color: #f1f3f5;
+    border: 1px solid #414852;
+    selection-background-color: #3478c9;
+}
+
+QPushButton {
+    min-height: 25px;
+    padding: 3px 10px;
+    background-color: #2b2f36;
+    color: #eef0f3;
+    border: 1px solid #414750;
+    border-radius: 4px;
+}
+
+QPushButton:hover {
+    background-color: #363c45;
+    border-color: #59616d;
+}
+
+QPushButton:pressed {
+    background-color: #20242a;
+}
+
+QPushButton:disabled {
+    background-color: #22252a;
+    color: #696f78;
+    border-color: #30343a;
+}
+
+QPushButton#importButton,
+QPushButton#applyPlaneCutButton,
+QPushButton#capAllOpeningsButton,
+QPushButton#applyBoundaryButton,
+QPushButton#generateMeshButton {
+    background-color: #2867ad;
+    color: #ffffff;
+    border-color: #397fc9;
+    font-weight: 600;
+}
+
+QPushButton#importButton:hover,
+QPushButton#applyPlaneCutButton:hover,
+QPushButton#capAllOpeningsButton:hover,
+QPushButton#applyBoundaryButton:hover,
+QPushButton#generateMeshButton:hover {
+    background-color: #3478c9;
+    border-color: #58a1ef;
+}
+
+QPushButton#importButton:pressed,
+QPushButton#applyPlaneCutButton:pressed,
+QPushButton#capAllOpeningsButton:pressed,
+QPushButton#applyBoundaryButton:pressed,
+QPushButton#generateMeshButton:pressed {
+    background-color: #22578f;
+}
+
+QPushButton#importButton:disabled,
+QPushButton#applyPlaneCutButton:disabled,
+QPushButton#capAllOpeningsButton:disabled,
+QPushButton#applyBoundaryButton:disabled,
+QPushButton#generateMeshButton:disabled {
+    background-color: #24364a;
+    color: #718094;
+    border-color: #2d435a;
+}
+
+QTableWidget {
+    background-color: #15171b;
+    alternate-background-color: #1a1d22;
+    color: #e5e8ec;
+    gridline-color: #2d3239;
+    border: 1px solid #343a43;
+    border-radius: 4px;
+    outline: 0;
+}
+
+QTableWidget::item {
+    padding: 3px;
+}
+
+QTableWidget::item:selected {
+    background-color: #2f6fae;
+    color: #ffffff;
+}
+
+QHeaderView::section,
+QTableCornerButton::section {
+    background-color: #292d33;
+    color: #cfd3da;
+    padding: 5px;
+    border: 0;
+    border-right: 1px solid #3a4048;
+    border-bottom: 1px solid #3a4048;
+    font-weight: 600;
+}
+
+QMenuBar {
+    background-color: #181a1e;
+    color: #e4e7eb;
+    border-bottom: 1px solid #2c3036;
+}
+
+QMenuBar::item {
+    padding: 5px 9px;
+    background: transparent;
+}
+
+QMenuBar::item:selected {
+    background-color: #30353d;
+}
+
+QMenu {
+    background-color: #202328;
+    color: #edf0f3;
+    border: 1px solid #414750;
+    padding: 4px;
+}
+
+QMenu::item {
+    padding: 5px 28px 5px 10px;
+}
+
+QMenu::item:selected {
+    background-color: #3478c9;
+    color: #ffffff;
+}
+
+QMenu::separator {
+    height: 1px;
+    background-color: #3a3f47;
+    margin: 4px 7px;
+}
+
+QToolBar {
+    spacing: 5px;
+    padding: 4px;
+    background-color: #1d2025;
+    border: 0;
+    border-bottom: 1px solid #30343b;
+}
+
+QToolButton {
+    padding: 4px 8px;
+    background-color: transparent;
+    color: #e8eaed;
+    border: 1px solid transparent;
+    border-radius: 4px;
+}
+
+QToolButton:hover {
+    background-color: #30353d;
+    border-color: #454b54;
+}
+
+QToolButton:disabled {
+    color: #666d77;
+}
+
+QStatusBar {
+    background-color: #15171a;
+    color: #aeb4bd;
+    border-top: 1px solid #2d3137;
+}
+
+QScrollArea {
+    background-color: #17191d;
+    border: 0;
+}
+
+QSplitter::handle {
+    background-color: #0f1114;
+    width: 3px;
+}
+
+QSplitter::handle:hover {
+    background-color: #3478c9;
+}
+
+QScrollBar:vertical {
+    width: 11px;
+    margin: 0;
+    background: #17191d;
+}
+
+QScrollBar:horizontal {
+    height: 11px;
+    margin: 0;
+    background: #17191d;
+}
+
+QScrollBar::handle {
+    min-height: 24px;
+    min-width: 24px;
+    background: #454b54;
+    border-radius: 5px;
+}
+
+QScrollBar::handle:hover {
+    background: #59616c;
+}
+
+QScrollBar::add-line,
+QScrollBar::sub-line,
+QScrollBar::add-page,
+QScrollBar::sub-page {
+    width: 0;
+    height: 0;
+    background: transparent;
+}
+
+QToolTip {
+    background-color: #2a2e34;
+    color: #ffffff;
+    border: 1px solid #555d68;
+    padding: 4px;
+}
+""".strip()
+
+
+def apply_dark_theme(application: QApplication) -> None:
+    """Apply the dark Fusion palette and femx-studio widget styling."""
+
+    application.setStyle("Fusion")
+    palette = QPalette()
+    colors = {
+        QPalette.ColorRole.Window: "#17191d",
+        QPalette.ColorRole.WindowText: "#e8eaed",
+        QPalette.ColorRole.Base: "#111317",
+        QPalette.ColorRole.AlternateBase: "#1a1d22",
+        QPalette.ColorRole.ToolTipBase: "#2a2e34",
+        QPalette.ColorRole.ToolTipText: "#ffffff",
+        QPalette.ColorRole.Text: "#e8eaed",
+        QPalette.ColorRole.Button: "#2b2f36",
+        QPalette.ColorRole.ButtonText: "#eef0f3",
+        QPalette.ColorRole.BrightText: "#ffffff",
+        QPalette.ColorRole.Link: "#58a1ef",
+        QPalette.ColorRole.Highlight: "#3478c9",
+        QPalette.ColorRole.HighlightedText: "#ffffff",
+        QPalette.ColorRole.PlaceholderText: "#737a84",
+    }
+    for role, color in colors.items():
+        palette.setColor(role, QColor(color))
+
+    disabled = QPalette.ColorGroup.Disabled
+    palette.setColor(disabled, QPalette.ColorRole.WindowText, QColor("#707782"))
+    palette.setColor(disabled, QPalette.ColorRole.Text, QColor("#707782"))
+    palette.setColor(disabled, QPalette.ColorRole.ButtonText, QColor("#696f78"))
+    palette.setColor(disabled, QPalette.ColorRole.Base, QColor("#1b1e23"))
+    palette.setColor(disabled, QPalette.ColorRole.Button, QColor("#22252a"))
+
+    application.setPalette(palette)
+    application.setStyleSheet(DARK_STYLE_SHEET)

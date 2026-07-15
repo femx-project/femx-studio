@@ -76,6 +76,9 @@ def test_vtk_view_maps_boundary_metadata_to_cell_colors(qtbot) -> None:
     view = VtkSurfaceView()
     qtbot.addWidget(view)
 
+    assert view.renderer.GetGradientBackground()
+    assert view.renderer.GetBackground() == pytest.approx((0.045, 0.052, 0.063))
+    assert view.renderer.GetBackground2() == pytest.approx((0.12, 0.135, 0.16))
     assert view.interactor.GetInteractorStyle().GetClassName() == (
         "vtkInteractorStyleTrackballCamera"
     )

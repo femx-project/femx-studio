@@ -26,6 +26,7 @@ from PySide6.QtCore import QCoreApplication, QTimer
 from PySide6.QtWidgets import QApplication
 
 from femx_studio.gui import MainWindow
+from femx_studio.gui.theme import apply_dark_theme
 
 
 def _request_shutdown(
@@ -55,6 +56,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     arguments = list(sys.argv if argv is None else argv)
     application = QApplication(arguments)
+    apply_dark_theme(application)
     QCoreApplication.setOrganizationName("femx")
     QCoreApplication.setApplicationName("femx-studio")
     sigint_timer = _install_sigint_shutdown(application)
