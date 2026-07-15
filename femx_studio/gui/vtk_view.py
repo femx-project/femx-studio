@@ -9,6 +9,7 @@ from vtkmodules.vtkCommonCore import vtkCommand, vtkObjectFactory, vtkUnsignedCh
 from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkPlane, vtkPolyData
 from vtkmodules.vtkFiltersCore import (
     vtkClipPolyData,
+    vtkExtractEdges,
     vtkPolyDataConnectivityFilter,
     vtkTriangleFilter,
 )
@@ -93,11 +94,21 @@ class VtkSurfaceView(QWidget):
         self.renderer.AddActor(self.openings_actor)
 
         self.selection_mapper = vtkPolyDataMapper()
+        self.selection_edges = vtkExtractEdges()
+        self.selection_mapper.SetInputConnection(self.selection_edges.GetOutputPort())
+        # The selected edges occupy the exact same coordinates as the surface.
+        # Pull line fragments toward the camera to prevent angle-dependent
+        # z-fighting from hiding shared triangle diagonals.
+        self.selection_mapper.SetResolveCoincidentTopologyToPolygonOffset()
+        self.selection_mapper.SetRelativeCoincidentTopologyLineOffsetParameters(
+            -1.0,
+            -1.0,
+        )
         self.selection_actor = vtkActor()
         self.selection_actor.SetMapper(self.selection_mapper)
         self.selection_actor.GetProperty().SetColor(0.68, 0.48, 1.0)
-        self.selection_actor.GetProperty().SetRepresentationToWireframe()
         self.selection_actor.GetProperty().SetLineWidth(3.0)
+        self.selection_actor.GetProperty().RenderLinesAsTubesOn()
         self.selection_actor.GetProperty().LightingOff()
         self.selection_actor.SetVisibility(False)
         self.renderer.AddActor(self.selection_actor)
@@ -255,7 +266,7 @@ class VtkSurfaceView(QWidget):
         self._render_if_visible()
 
     def set_selected_boundary(self, boundary_id: int | None) -> None:
-        """Highlight one boundary as a yellow wireframe overlay."""
+        """Highlight every triangle edge in one boundary as a line overlay."""
 
         self.selected_boundary_id = boundary_id
         if (
@@ -278,8 +289,9 @@ class VtkSurfaceView(QWidget):
         selection = vtkPolyData()
         selection.SetPoints(self.surface.poly_data.GetPoints())
         selection.SetPolys(polygons)
-        self.selection_poly_data = selection
-        self.selection_mapper.SetInputData(selection)
+        self.selection_edges.SetInputData(selection)
+        self.selection_edges.Update()
+        self.selection_poly_data = self.selection_edges.GetOutput()
         self.selection_actor.SetVisibility(True)
         self._render_if_visible()
 

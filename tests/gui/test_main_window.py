@@ -8,6 +8,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QCursor, QGuiApplication
 from PySide6.QtWidgets import QFileDialog, QToolButton
 from vtk import vtkCutter, vtkPLYWriter, vtkSTLWriter
+from vtkmodules.vtkCommonCore import reference
 from vtk.util.numpy_support import vtk_to_numpy
 
 from femx_studio.gui import MainWindow, VtkSurfaceView
@@ -105,6 +106,15 @@ def test_vtk_view_maps_boundary_metadata_to_cell_colors(qtbot) -> None:
     assert view.renderer.GetGradientBackground()
     assert view.renderer.GetBackground() == pytest.approx((0.17, 0.18, 0.20))
     assert view.renderer.GetBackground2() == pytest.approx((0.29, 0.31, 0.34))
+    assert view.selection_mapper.GetResolveCoincidentTopology() == 1
+    factor = reference(0.0)
+    units = reference(0.0)
+    view.selection_mapper.GetRelativeCoincidentTopologyLineOffsetParameters(
+        factor,
+        units,
+    )
+    assert (float(factor), float(units)) == (-1.0, -1.0)
+    assert view.selection_actor.GetProperty().GetRenderLinesAsTubes()
     assert view.interactor.GetInteractorStyle().GetClassName() == (
         "vtkInteractorStyleTrackballCamera"
     )
@@ -185,7 +195,18 @@ def test_opening_workflow_updates_overlay_caps_and_boundaries(
     assert window.boundary_panel.selected_boundary_id == 1
     assert window.vtk_view.selected_boundary_id == 1
     assert window.vtk_view.selection_actor.GetVisibility()
-    assert window.vtk_view.selection_poly_data.GetNumberOfPolys() > 0
+    selected_triangles = window.session.surface.triangles()[
+        window.session.surface.boundary_ids() == 1
+    ]
+    expected_edges = {
+        tuple(sorted((int(triangle[index]), int(triangle[(index + 1) % 3]))))
+        for triangle in selected_triangles
+        for index in range(3)
+    }
+    assert window.vtk_view.selection_poly_data.GetNumberOfPolys() == 0
+    assert window.vtk_view.selection_poly_data.GetNumberOfLines() == len(
+        expected_edges
+    )
 
     window.boundary_panel.name_edit.setText("inlet")
     window.boundary_panel.type_combo.setCurrentText("inlet")
