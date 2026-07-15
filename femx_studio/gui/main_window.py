@@ -20,7 +20,9 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
+    QDoubleSpinBox,
     QFileDialog,
+    QLabel,
     QMainWindow,
     QMenuBar,
     QMessageBox,
@@ -209,6 +211,33 @@ class MainWindow(QMainWindow):
         self.fit_action.setEnabled(False)
         self.fit_action.triggered.connect(self.vtk_view.fit_to_view)
 
+        self.mesh_edges_action = QAction("Mesh Edges", self)
+        self.mesh_edges_action.setObjectName("meshEdgesAction")
+        self.mesh_edges_action.setCheckable(True)
+        self.mesh_edges_action.setToolTip(
+            "Overlay the surface triangle edges in the 3D view"
+        )
+        self.mesh_edges_action.toggled.connect(self._set_mesh_edges_visible)
+
+        self.mesh_edge_width_label = QLabel("Edge width")
+        self.mesh_edge_width_label.setObjectName("meshEdgeWidthLabel")
+        self.mesh_edge_width_label.setEnabled(False)
+        self.mesh_edge_width_spin = QDoubleSpinBox()
+        self.mesh_edge_width_spin.setObjectName("meshEdgeWidthSpin")
+        self.mesh_edge_width_spin.setDecimals(1)
+        self.mesh_edge_width_spin.setRange(0.1, 5.0)
+        self.mesh_edge_width_spin.setSingleStep(0.1)
+        self.mesh_edge_width_spin.setValue(1.0)
+        self.mesh_edge_width_spin.setSuffix(" px")
+        self.mesh_edge_width_spin.setToolTip(
+            "Use a thinner line when dense mesh edges overlap"
+        )
+        self.mesh_edge_width_spin.setFixedWidth(88)
+        self.mesh_edge_width_spin.setEnabled(False)
+        self.mesh_edge_width_spin.valueChanged.connect(
+            self.vtk_view.set_mesh_edge_width
+        )
+
         exit_action = QAction("Exit", self)
         exit_action.setShortcut(QKeySequence.StandardKey.Quit)
         exit_action.triggered.connect(self.close)
@@ -220,12 +249,17 @@ class MainWindow(QMainWindow):
 
         view_menu = self.app_menu_bar.addMenu("View")
         view_menu.addAction(self.fit_action)
+        view_menu.addAction(self.mesh_edges_action)
 
         toolbar = QToolBar("Main", self)
         toolbar.setObjectName("mainToolBar")
         toolbar.setMovable(False)
         toolbar.addAction(self.open_action)
         toolbar.addAction(self.fit_action)
+        toolbar.addSeparator()
+        toolbar.addAction(self.mesh_edges_action)
+        toolbar.addWidget(self.mesh_edge_width_label)
+        toolbar.addWidget(self.mesh_edge_width_spin)
         self.addToolBar(toolbar)
 
         self.import_panel.browse_requested.connect(self._choose_surface)
@@ -241,6 +275,13 @@ class MainWindow(QMainWindow):
         self.remesh_panel.undo_requested.connect(self.undo_surface_remesh)
         self.meshing_panel.browse_requested.connect(self._choose_mesh_output)
         self.meshing_panel.generate_requested.connect(self.generate_volume_mesh)
+
+    def _set_mesh_edges_visible(self, visible: bool) -> None:
+        """Apply the mesh-edge overlay state to the view and width control."""
+
+        self.vtk_view.set_mesh_edges_visible(visible)
+        self.mesh_edge_width_label.setEnabled(visible)
+        self.mesh_edge_width_spin.setEnabled(visible)
 
     def _connect_session(self) -> None:
         self.session.source_changed.connect(self.import_panel.set_source_path)

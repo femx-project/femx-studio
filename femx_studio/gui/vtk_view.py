@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 from vtkmodules.qt.QVTKRenderWindowInteractor import QVTKRenderWindowInteractor
@@ -82,6 +84,9 @@ class VtkSurfaceView(QWidget):
         self.actor = vtkActor()
         self.actor.SetMapper(self.mapper)
         self.actor.GetProperty().SetInterpolationToFlat()
+        self.actor.GetProperty().SetEdgeColor(0.05, 0.08, 0.13)
+        self.actor.GetProperty().SetLineWidth(1.0)
+        self.actor.GetProperty().EdgeVisibilityOff()
         self.actor.SetVisibility(False)
         self.renderer.AddActor(self.actor)
 
@@ -168,6 +173,20 @@ class VtkSurfaceView(QWidget):
         selected_boundary_id = self.selected_boundary_id
         self._set_colored_surface(surface)
         self.set_selected_boundary(selected_boundary_id)
+
+    def set_mesh_edges_visible(self, visible: bool) -> None:
+        """Show or hide every surface-triangle edge over the shaded model."""
+
+        self.actor.GetProperty().SetEdgeVisibility(bool(visible))
+        self._render_if_visible()
+
+    def set_mesh_edge_width(self, width: float) -> None:
+        """Set the rendered triangle-edge width in display pixels."""
+
+        if not math.isfinite(width) or width <= 0.0:
+            raise ValueError("mesh edge width must be positive and finite")
+        self.actor.GetProperty().SetLineWidth(float(width))
+        self._render_if_visible()
 
     def _set_colored_surface(self, surface: SurfaceModel) -> None:
         surface.validate()

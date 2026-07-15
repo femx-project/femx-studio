@@ -185,6 +185,16 @@ def test_vtk_view_maps_boundary_metadata_to_cell_colors(qtbot) -> None:
     assert view.renderer.GetGradientBackground()
     assert view.renderer.GetBackground() == pytest.approx((0.17, 0.18, 0.20))
     assert view.renderer.GetBackground2() == pytest.approx((0.29, 0.31, 0.34))
+    assert not view.actor.GetProperty().GetEdgeVisibility()
+    assert view.actor.GetProperty().GetEdgeColor() == pytest.approx(
+        (0.05, 0.08, 0.13)
+    )
+    view.set_mesh_edges_visible(True)
+    view.set_mesh_edge_width(0.4)
+    assert view.actor.GetProperty().GetEdgeVisibility()
+    assert view.actor.GetProperty().GetLineWidth() == pytest.approx(0.4)
+    with pytest.raises(ValueError, match="positive and finite"):
+        view.set_mesh_edge_width(0.0)
     assert view.selection_mapper.GetResolveCoincidentTopology() == 1
     factor = reference(0.0)
     units = reference(0.0)
@@ -208,6 +218,27 @@ def test_vtk_view_maps_boundary_metadata_to_cell_colors(qtbot) -> None:
 
     view.vtk_widget.HideCursor()
     assert view.vtk_widget.cursor().shape() is Qt.CursorShape.ArrowCursor
+
+
+def test_main_window_controls_mesh_edge_overlay(qtbot) -> None:
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    assert window.mesh_edges_action.isCheckable()
+    assert not window.mesh_edges_action.isChecked()
+    assert not window.mesh_edge_width_spin.isEnabled()
+    assert window.mesh_edge_width_spin.minimum() == pytest.approx(0.1)
+
+    window.mesh_edges_action.trigger()
+    assert window.mesh_edges_action.isChecked()
+    assert window.vtk_view.actor.GetProperty().GetEdgeVisibility()
+    assert window.mesh_edge_width_spin.isEnabled()
+    window.mesh_edge_width_spin.setValue(0.3)
+    assert window.vtk_view.actor.GetProperty().GetLineWidth() == pytest.approx(0.3)
+
+    window.mesh_edges_action.trigger()
+    assert not window.vtk_view.actor.GetProperty().GetEdgeVisibility()
+    assert not window.mesh_edge_width_spin.isEnabled()
 
 
 def test_vtk_view_previews_flips_and_cancels_plane_cut(qtbot) -> None:

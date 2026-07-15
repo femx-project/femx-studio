@@ -283,6 +283,12 @@ QToolButton:hover {
     border-color: #67d9ff;
 }
 
+QToolButton:checked {
+    background-color: #263149;
+    color: #ffffff;
+    border-color: #67d9ff;
+}
+
 QToolButton:disabled {
     color: #666d77;
 }
