@@ -2,6 +2,7 @@
 
 from .capping import CapGenerationError, CapResult, cap_openings
 from .openings import OpeningDetectionError, OpeningLoop, detect_openings
+from .ply import PlyLoadError, load_ply
 from .stl import StlLoadError, SurfaceSummary, load_stl, summarize_surface
 from .validation import (
     EdgeTopology,
@@ -16,12 +17,14 @@ __all__ = [
     "CapResult",
     "OpeningDetectionError",
     "OpeningLoop",
+    "PlyLoadError",
     "StlLoadError",
     "SurfaceSummary",
     "SurfaceValidationReport",
     "build_edge_topology",
     "cap_openings",
     "detect_openings",
+    "load_ply",
     "load_stl",
     "summarize_surface",
     "validate_surface",

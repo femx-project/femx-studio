@@ -14,7 +14,8 @@ from femx_studio.processing import (
     SurfaceValidationReport,
     cap_openings,
     detect_openings,
-    load_stl,
+    load_ply as _load_ply,
+    load_stl as _load_stl,
     summarize_surface,
     validate_surface,
 )
@@ -44,11 +45,23 @@ class StudioSession(QObject):
         self.validation: SurfaceValidationReport | None = None
         self.openings: tuple[OpeningLoop, ...] = ()
 
-    def load_stl(self, path: str | Path, length_unit: str = "mm") -> SurfaceModel:
-        """Import and validate an STL, then publish the new session state."""
+    def load_surface(self, path: str | Path, length_unit: str = "mm") -> SurfaceModel:
+        """Import an STL or PLY, validate it, and publish the session state."""
 
         source_path = Path(path).expanduser().resolve()
-        surface = load_stl(source_path, length_unit=length_unit)
+        loaders = {
+            ".stl": _load_stl,
+            ".ply": _load_ply,
+        }
+        try:
+            loader = loaders[source_path.suffix.lower()]
+        except KeyError as error:
+            raise ValueError(
+                f"unsupported surface format '{source_path.suffix or '(none)'}'; "
+                "expected .stl or .ply"
+            ) from error
+
+        surface = loader(source_path, length_unit=length_unit)
         summary = summarize_surface(surface)
         validation = validate_surface(surface)
 
@@ -67,6 +80,16 @@ class StudioSession(QObject):
             f"Loaded {source_path.name}: {summary.num_triangles:,} triangles"
         )
         return surface
+
+    def load_stl(self, path: str | Path, length_unit: str = "mm") -> SurfaceModel:
+        """Backward-compatible alias for :meth:`load_surface`."""
+
+        return self.load_surface(path, length_unit)
+
+    def load_ply(self, path: str | Path, length_unit: str = "mm") -> SurfaceModel:
+        """Load a PLY through the generic surface-import path."""
+
+        return self.load_surface(path, length_unit)
 
     def detect_openings(self) -> tuple[OpeningLoop, ...]:
         """Find every closed boundary loop on the current surface."""

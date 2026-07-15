@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QCursor, QGuiApplication
-from vtk import vtkSTLWriter
+from vtk import vtkPLYWriter, vtkSTLWriter
 from vtk.util.numpy_support import vtk_to_numpy
 
 from femx_studio.gui import MainWindow, VtkSurfaceView
@@ -42,6 +42,27 @@ def test_main_window_loads_stl_and_updates_workflow_panels(
     assert window.import_panel.path_edit.text() == str(path.resolve())
     assert window.import_panel.triangles_value.text() != "—"
     assert window.import_panel.dimensions_value.text().endswith(" cm")
+    assert window.validation_panel.status_value.text() == "Ready for volume meshing"
+
+
+def test_main_window_loads_ply(qtbot, tmp_path: Path) -> None:
+    path = tmp_path / "vessel.ply"
+    writer = vtkPLYWriter()
+    writer.SetFileName(str(path))
+    writer.SetInputData(capped_cylinder_surface(resolution=12).poly_data)
+    writer.SetFileTypeToASCII()
+    assert writer.Write() == 1
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    assert window.open_action.text() == "Open Surface…"
+    assert (
+        window.import_panel.path_edit.placeholderText() == "Select an STL or PLY file"
+    )
+    assert window.load_surface(str(path), "mm")
+
+    assert window.vtk_view.surface is window.session.surface
+    assert window.import_panel.path_edit.text() == str(path.resolve())
     assert window.validation_panel.status_value.text() == "Ready for volume meshing"
 
 

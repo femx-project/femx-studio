@@ -83,10 +83,10 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(splitter)
 
     def _build_actions(self) -> None:
-        self.open_action = QAction("Open STL…", self)
-        self.open_action.setObjectName("openStlAction")
+        self.open_action = QAction("Open Surface…", self)
+        self.open_action.setObjectName("openSurfaceAction")
         self.open_action.setShortcut(QKeySequence.StandardKey.Open)
-        self.open_action.triggered.connect(self._choose_stl)
+        self.open_action.triggered.connect(self._choose_surface)
 
         self.fit_action = QAction("Fit to View", self)
         self.fit_action.setObjectName("fitViewAction")
@@ -112,8 +112,8 @@ class MainWindow(QMainWindow):
         toolbar.addAction(self.fit_action)
         self.addToolBar(toolbar)
 
-        self.import_panel.browse_requested.connect(self._choose_stl)
-        self.import_panel.import_requested.connect(self.load_stl)
+        self.import_panel.browse_requested.connect(self._choose_surface)
+        self.import_panel.import_requested.connect(self.load_surface)
         self.openings_panel.detect_requested.connect(self.detect_openings)
         self.openings_panel.cap_all_requested.connect(self.cap_openings)
 
@@ -135,27 +135,33 @@ class MainWindow(QMainWindow):
         self.boundary_panel.update_requested.connect(self.update_boundary)
         self.session.status_message.connect(self.statusBar().showMessage)
 
-    def _choose_stl(self) -> None:
+    def _choose_surface(self) -> None:
         path, _selected_filter = QFileDialog.getOpenFileName(
             self,
             "Open vessel surface",
             "",
-            "STL files (*.stl);;All files (*)",
+            "Surface files (*.stl *.ply);;STL files (*.stl);;"
+            "PLY files (*.ply);;All files (*)",
         )
         if path:
             self.import_panel.set_source_path(path)
-            self.load_stl(path, self.import_panel.length_unit)
+            self.load_surface(path, self.import_panel.length_unit)
 
-    def load_stl(self, path: str, length_unit: str = "mm") -> bool:
+    def load_surface(self, path: str, length_unit: str = "mm") -> bool:
         """Load a surface and report errors without terminating the GUI."""
 
         try:
-            self.session.load_stl(path, length_unit)
+            self.session.load_surface(path, length_unit)
         except Exception as error:  # GUI boundary: preserve the previous valid session
-            self.statusBar().showMessage("STL import failed")
-            QMessageBox.critical(self, "Could not open STL", str(error))
+            self.statusBar().showMessage("Surface import failed")
+            QMessageBox.critical(self, "Could not open surface", str(error))
             return False
         return True
+
+    def load_stl(self, path: str, length_unit: str = "mm") -> bool:
+        """Backward-compatible alias for :meth:`load_surface`."""
+
+        return self.load_surface(path, length_unit)
 
     def detect_openings(self) -> bool:
         """Detect opening loops and report processing errors in the GUI."""

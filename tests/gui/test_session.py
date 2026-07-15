@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtTest import QSignalSpy
-from vtk import vtkSTLWriter
+from vtk import vtkPLYWriter, vtkSTLWriter
 
 from femx_studio.gui import StudioSession
 from femx_studio.model import BoundaryType
@@ -39,6 +39,31 @@ def test_load_stl_publishes_complete_session_state(qtbot, tmp_path: Path) -> Non
     assert surface_spy.count() == 1
     assert summary_spy.count() == 1
     assert validation_spy.count() == 1
+
+
+def test_load_surface_dispatches_ply(qtbot, tmp_path: Path) -> None:
+    path = tmp_path / "vessel.ply"
+    writer = vtkPLYWriter()
+    writer.SetFileName(str(path))
+    writer.SetInputData(capped_cylinder_surface(resolution=12).poly_data)
+    writer.SetFileTypeToBinary()
+    assert writer.Write() == 1
+    session = StudioSession()
+
+    surface = session.load_surface(path, "cm")
+
+    assert session.source_path == path.resolve()
+    assert session.surface is surface
+    assert surface.length_unit == "cm"
+    assert session.validation is not None
+    assert session.validation.is_valid_for_meshing
+
+
+def test_load_surface_rejects_unsupported_extension(tmp_path: Path) -> None:
+    session = StudioSession()
+
+    with pytest.raises(ValueError, match=r"expected \.stl or \.ply"):
+        session.load_surface(tmp_path / "vessel.obj")
 
 
 def test_detects_and_caps_openings_as_one_session_transition(

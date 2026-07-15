@@ -1,4 +1,4 @@
-"""STL selection and imported-surface summary panel."""
+"""Surface selection and imported-surface summary panel."""
 
 from __future__ import annotations
 
@@ -27,12 +27,12 @@ class ImportPanel(QWidget):
         super().__init__(parent)
         self.setObjectName("importPanel")
 
-        title = QLabel("Import STL")
+        title = QLabel("Import Surface")
         title.setObjectName("panelTitle")
 
         self.path_edit = QLineEdit()
         self.path_edit.setObjectName("sourcePathEdit")
-        self.path_edit.setPlaceholderText("Select an STL file")
+        self.path_edit.setPlaceholderText("Select an STL or PLY file")
 
         self.browse_button = QPushButton("Browse…")
         self.browse_button.setObjectName("browseButton")
