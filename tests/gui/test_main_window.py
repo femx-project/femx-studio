@@ -515,6 +515,14 @@ def test_plane_cut_workflow_applies_caps_and_undoes(qtbot, tmp_path: Path) -> No
     assert window.properties_page_title.text() == "Geometry › Cut Plane"
     assert not window.project_tree.isEnabled()
     assert not window.workspace_tabs.isEnabled()
+    editor_layout = window.cut_panel.editor_widget.layout()
+    action_layout = editor_layout.itemAt(1).layout()
+    assert action_layout.itemAt(0).widget() is window.cut_panel.apply_button
+    assert action_layout.itemAt(1).widget() is window.cut_panel.cancel_button
+    assert editor_layout.itemAt(2).widget().text() == "Kept side"
+    side_layout = editor_layout.itemAt(3).layout()
+    assert side_layout.itemAt(0).widget() is window.cut_panel.normal_side_button
+    assert side_layout.itemAt(1).widget() is window.cut_panel.opposite_side_button
     assert window.cut_panel.normal_side_button.isChecked()
     assert not window.cut_panel.opposite_side_button.isChecked()
     assert not window.undo_cut_action.isEnabled()

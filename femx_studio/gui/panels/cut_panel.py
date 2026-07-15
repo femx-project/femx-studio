@@ -112,14 +112,14 @@ class CutPanel(QWidget):
         action_buttons = QHBoxLayout()
         action_buttons.setContentsMargins(0, 0, 0, 0)
         action_buttons.setSpacing(7)
-        action_buttons.addStretch(1)
-        action_buttons.addWidget(self.cancel_button)
         action_buttons.addWidget(self.apply_button)
+        action_buttons.addWidget(self.cancel_button)
+        action_buttons.addStretch(1)
 
         editor_layout.addWidget(self.editor_status)
+        editor_layout.addLayout(action_buttons)
         editor_layout.addWidget(side_label)
         editor_layout.addLayout(side_buttons)
-        editor_layout.addLayout(action_buttons)
 
         layout = QVBoxLayout(self)
         layout.addWidget(self.idle_widget)
