@@ -50,6 +50,9 @@ def test_vtk_view_maps_boundary_metadata_to_cell_colors(qtbot) -> None:
     view = VtkSurfaceView()
     qtbot.addWidget(view)
 
+    assert view.interactor.GetInteractorStyle().GetClassName() == (
+        "vtkInteractorStyleTrackballCamera"
+    )
     view.set_surface(surface)
 
     color_array = view.display_poly_data.GetCellData().GetArray("boundary_color")

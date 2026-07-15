@@ -12,6 +12,7 @@ from vtkmodules.vtkRenderingCore import vtkActor, vtkPolyDataMapper, vtkRenderer
 # Register the OpenGL backend and the standard mouse interaction style.
 import vtkmodules.vtkInteractionStyle  # noqa: F401
 import vtkmodules.vtkRenderingOpenGL2  # noqa: F401
+from vtkmodules.vtkInteractionStyle import vtkInteractorStyleTrackballCamera
 
 from femx_studio.model import SurfaceModel
 from femx_studio.processing import OpeningLoop
@@ -90,6 +91,8 @@ class VtkSurfaceView(QWidget):
         self.selected_boundary_id: int | None = None
         self.selection_poly_data: vtkPolyData | None = None
         self.interactor = self.vtk_widget.GetRenderWindow().GetInteractor()
+        self.interaction_style = vtkInteractorStyleTrackballCamera()
+        self.interactor.SetInteractorStyle(self.interaction_style)
         self._interactor_initialized = False
 
     def set_surface(self, surface: SurfaceModel) -> None:
