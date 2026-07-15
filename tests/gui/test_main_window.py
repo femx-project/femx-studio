@@ -123,7 +123,7 @@ def test_main_window_uses_black_client_title_bar(qtbot) -> None:
         window.project_root_item.child(index).text(0)
         for index in range(window.project_root_item.childCount())
     ] == ["Geometry", "Boundaries", "Mesh"]
-    assert window.project_tree.iconSize() == QSize(17, 17)
+    assert window.project_tree.iconSize() == QSize(15, 15)
     for item in (
         window.geometry_item,
         window.boundaries_item,

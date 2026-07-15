@@ -290,7 +290,7 @@ class MainWindow(QMainWindow):
         self.project_tree.setHeaderHidden(True)
         self.project_tree.setRootIsDecorated(True)
         self.project_tree.setIndentation(15)
-        self.project_tree.setIconSize(QSize(17, 17))
+        self.project_tree.setIconSize(QSize(15, 15))
         self.project_tree.setUniformRowHeights(True)
         project_layout.addWidget(project_title)
         project_layout.addWidget(self.project_tree, 1)
