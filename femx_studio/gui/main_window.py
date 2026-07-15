@@ -73,6 +73,68 @@ _MODEL_WORKSPACE = 0
 _MESH_WORKSPACE = 1
 
 
+def _project_icon(kind: str) -> QIcon:
+    """Draw a compact glowing line icon for a project-data category."""
+
+    colors = {
+        "geometry": QColor("#70d8ff"),
+        "boundaries": QColor("#b99cff"),
+        "mesh": QColor("#83aaff"),
+    }
+    try:
+        accent = colors[kind]
+    except KeyError as error:
+        raise ValueError(f"unknown project icon kind: {kind}") from error
+
+    geometry_lines = (
+        ((10.0, 2.5), (3.0, 6.5)),
+        ((10.0, 2.5), (17.0, 6.5)),
+        ((10.0, 2.5), (10.0, 10.5)),
+        ((3.0, 6.5), (10.0, 10.5)),
+        ((17.0, 6.5), (10.0, 10.5)),
+        ((3.0, 6.5), (3.0, 13.5)),
+        ((17.0, 6.5), (17.0, 13.5)),
+        ((10.0, 10.5), (10.0, 17.5)),
+        ((3.0, 13.5), (10.0, 17.5)),
+        ((17.0, 13.5), (10.0, 17.5)),
+    )
+    mesh_lines = (
+        ((10.0, 2.5), (2.5, 17.0)),
+        ((10.0, 2.5), (17.5, 17.0)),
+        ((2.5, 17.0), (17.5, 17.0)),
+        ((10.0, 2.5), (10.0, 11.0)),
+        ((2.5, 17.0), (10.0, 11.0)),
+        ((17.5, 17.0), (10.0, 11.0)),
+    )
+
+    pixmap = QPixmap(20, 20)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    for color, width in (
+        (QColor(accent.red(), accent.green(), accent.blue(), 75), 3.8),
+        (accent, 1.45),
+    ):
+        pen = QPen(color, width)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        if kind == "boundaries":
+            painter.drawEllipse(3, 3, 14, 14)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(color)
+            radius = 2.2 if width > 2.0 else 1.35
+            for point in (QPointF(10, 3), QPointF(16.5, 11), QPointF(5, 15.5)):
+                painter.drawEllipse(point, radius, radius)
+        else:
+            lines = geometry_lines if kind == "geometry" else mesh_lines
+            for start, end in lines:
+                painter.drawLine(QPointF(*start), QPointF(*end))
+    painter.end()
+    return QIcon(pixmap)
+
+
 def _navigation_icon(direction: str) -> QIcon:
     """Draw a bright navigation chevron that remains visible on dark dialogs."""
 
@@ -228,6 +290,7 @@ class MainWindow(QMainWindow):
         self.project_tree.setHeaderHidden(True)
         self.project_tree.setRootIsDecorated(True)
         self.project_tree.setIndentation(15)
+        self.project_tree.setIconSize(QSize(17, 17))
         self.project_tree.setUniformRowHeights(True)
         project_layout.addWidget(project_title)
         project_layout.addWidget(self.project_tree, 1)
@@ -285,6 +348,7 @@ class MainWindow(QMainWindow):
         self.project_tree.addTopLevelItem(self.project_root_item)
 
         self.geometry_item = QTreeWidgetItem(("Geometry",))
+        self.geometry_item.setIcon(0, _project_icon("geometry"))
         self._configure_project_item(
             self.geometry_item,
             _GEOMETRY_PAGE,
@@ -300,6 +364,7 @@ class MainWindow(QMainWindow):
         self.geometry_item.addChild(self.source_surface_item)
 
         self.boundaries_item = QTreeWidgetItem(("Boundaries",))
+        self.boundaries_item.setIcon(0, _project_icon("boundaries"))
         self._configure_project_item(
             self.boundaries_item,
             _BOUNDARIES_PAGE,
@@ -316,6 +381,7 @@ class MainWindow(QMainWindow):
         self._boundary_tree_items: dict[int, QTreeWidgetItem] = {}
 
         self.mesh_item = QTreeWidgetItem(("Mesh",))
+        self.mesh_item.setIcon(0, _project_icon("mesh"))
         self._configure_project_item(
             self.mesh_item,
             _SURFACE_MESH_PAGE,

@@ -4,7 +4,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QPoint, QSize, Qt
 from PySide6.QtGui import QCursor, QGuiApplication
 from PySide6.QtWidgets import QApplication, QFileDialog, QToolBar, QToolButton
 from vtk import vtkCutter, vtkPLYWriter, vtkSTLWriter
@@ -123,6 +123,20 @@ def test_main_window_uses_black_client_title_bar(qtbot) -> None:
         window.project_root_item.child(index).text(0)
         for index in range(window.project_root_item.childCount())
     ] == ["Geometry", "Boundaries", "Mesh"]
+    assert window.project_tree.iconSize() == QSize(17, 17)
+    for item in (
+        window.geometry_item,
+        window.boundaries_item,
+        window.mesh_item,
+    ):
+        icon = item.icon(0)
+        assert not icon.isNull()
+        image = icon.pixmap(window.project_tree.iconSize()).toImage()
+        assert any(
+            image.pixelColor(x_coordinate, y_coordinate).alpha() > 0
+            for x_coordinate in range(image.width())
+            for y_coordinate in range(image.height())
+        )
     assert [
         window.mesh_item.child(index).text(0)
         for index in range(window.mesh_item.childCount())
