@@ -5,8 +5,17 @@ from __future__ import annotations
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 from vtkmodules.qt.QVTKRenderWindowInteractor import QVTKRenderWindowInteractor
-from vtkmodules.vtkCommonCore import vtkUnsignedCharArray
-from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkPolyData
+from vtkmodules.vtkCommonCore import vtkCommand, vtkObjectFactory, vtkUnsignedCharArray
+from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkPlane, vtkPolyData
+from vtkmodules.vtkFiltersCore import (
+    vtkClipPolyData,
+    vtkPolyDataConnectivityFilter,
+    vtkTriangleFilter,
+)
+from vtkmodules.vtkInteractionWidgets import (
+    vtkImplicitPlaneRepresentation,
+    vtkImplicitPlaneWidget2,
+)
 from vtkmodules.vtkRenderingCore import vtkActor, vtkPolyDataMapper, vtkRenderer
 
 # Register the OpenGL backend and the standard mouse interaction style.
@@ -19,6 +28,13 @@ from femx_studio.processing import OpeningLoop
 
 
 _COLOR_ARRAY_NAME = "boundary_color"
+
+# vtkImplicitPlaneRepresentation internally creates vtkCutter instances. The
+# Viskores override bundled with the current conda VTK supports only float32
+# output points and warns on every interaction when a surface uses float64.
+# Use the standard VTK cutter from the outset instead of repeatedly falling
+# back after a failed accelerated attempt.
+vtkObjectFactory.SetAllEnableFlags(0, "vtkCutter", "vtkmSlice")
 
 
 class _VisibleCursorQVTKRenderWindowInteractor(QVTKRenderWindowInteractor):
@@ -95,9 +111,35 @@ class VtkSurfaceView(QWidget):
         self.interactor.SetInteractorStyle(self.interaction_style)
         self._interactor_initialized = False
 
+        self.cut_plane = vtkPlane()
+        self.cut_clipper = vtkClipPolyData()
+        self.cut_clipper.SetClipFunction(self.cut_plane)
+        self.cut_triangles = vtkTriangleFilter()
+        self.cut_triangles.SetInputConnection(self.cut_clipper.GetOutputPort())
+        self.cut_triangles.PassVertsOff()
+        self.cut_triangles.PassLinesOff()
+        self.cut_connectivity = vtkPolyDataConnectivityFilter()
+        self.cut_connectivity.SetInputConnection(self.cut_triangles.GetOutputPort())
+        self.cut_connectivity.SetExtractionModeToLargestRegion()
+        self.cut_connectivity.ColorRegionsOff()
+        self.cut_representation = vtkImplicitPlaneRepresentation()
+        self.cut_representation.SetPlaceFactor(1.05)
+        self.cut_representation.DrawPlaneOn()
+        self.cut_representation.GetPlaneProperty().SetColor(0.25, 0.75, 1.0)
+        self.cut_representation.GetPlaneProperty().SetOpacity(0.18)
+        self.cut_widget = vtkImplicitPlaneWidget2()
+        self.cut_widget.SetInteractor(self.interactor)
+        self.cut_widget.SetDefaultRenderer(self.renderer)
+        self.cut_widget.SetRepresentation(self.cut_representation)
+        self.cut_widget.AddObserver(vtkCommand.InteractionEvent, self._move_cut_plane)
+        self.cut_active = False
+        self.cut_keep_positive = True
+
     def set_surface(self, surface: SurfaceModel) -> None:
         """Show a surface with direct RGB colors stored per triangle."""
 
+        if self.cut_active:
+            self.cancel_plane_cut()
         self._set_colored_surface(surface)
         self.actor.SetVisibility(True)
         self.set_selected_boundary(None)
@@ -133,6 +175,82 @@ class VtkSurfaceView(QWidget):
         self.surface = surface
         self.display_poly_data = display
         self.mapper.SetInputData(display)
+
+    def start_plane_cut(self) -> None:
+        """Show a draggable plane and preview the retained half-surface."""
+
+        if self.surface is None or self.display_poly_data is None:
+            raise RuntimeError("load a surface before cutting")
+        if self.cut_active:
+            return
+
+        bounds = self.surface.poly_data.GetBounds()
+        center = tuple(
+            (bounds[2 * axis] + bounds[2 * axis + 1]) * 0.5 for axis in range(3)
+        )
+        dimensions = tuple(
+            bounds[2 * axis + 1] - bounds[2 * axis] for axis in range(3)
+        )
+        longest_axis = max(range(3), key=lambda axis: (dimensions[axis], axis))
+        normal = tuple(1.0 if axis == longest_axis else 0.0 for axis in range(3))
+
+        self.cut_representation.PlaceWidget(bounds)
+        self.cut_representation.SetOrigin(center)
+        self.cut_representation.SetNormal(normal)
+        self.cut_keep_positive = True
+        self.cut_clipper.SetInsideOut(False)
+        self.cut_clipper.SetInputData(self.display_poly_data)
+        self.mapper.SetInputConnection(self.cut_connectivity.GetOutputPort())
+        self.selection_actor.SetVisibility(False)
+        self.openings_actor.SetVisibility(False)
+        self.cut_active = True
+        self._move_cut_plane()
+        self.cut_widget.On()
+        self._render_if_visible()
+
+    def flip_plane_cut_side(self) -> None:
+        """Toggle which side of the interactive plane remains visible."""
+
+        if not self.cut_active:
+            raise RuntimeError("start a plane cut before flipping its side")
+        self.cut_keep_positive = not self.cut_keep_positive
+        self.cut_clipper.SetInsideOut(not self.cut_keep_positive)
+        self.cut_clipper.Modified()
+        self._render_if_visible()
+
+    def plane_cut_parameters(
+        self,
+    ) -> tuple[
+        tuple[float, float, float],
+        tuple[float, float, float],
+        bool,
+    ]:
+        """Return the plane parameters currently shown in the preview."""
+
+        if not self.cut_active:
+            raise RuntimeError("no plane cut preview is active")
+        origin = tuple(float(value) for value in self.cut_representation.GetOrigin())
+        normal = tuple(float(value) for value in self.cut_representation.GetNormal())
+        return origin, normal, self.cut_keep_positive
+
+    def cancel_plane_cut(self) -> None:
+        """Remove the plane and restore the unmodified surface display."""
+
+        if not self.cut_active:
+            return
+        self.cut_widget.Off()
+        self.cut_active = False
+        if self.display_poly_data is not None:
+            self.mapper.SetInputData(self.display_poly_data)
+        self.set_openings(self.openings)
+        self.set_selected_boundary(self.selected_boundary_id)
+        self._render_if_visible()
+
+    def _move_cut_plane(self, *_args: object) -> None:
+        self.cut_representation.GetPlane(self.cut_plane)
+        self.cut_plane.Modified()
+        self.cut_clipper.Modified()
+        self._render_if_visible()
 
     def set_selected_boundary(self, boundary_id: int | None) -> None:
         """Highlight one boundary as a yellow wireframe overlay."""
@@ -213,5 +331,6 @@ class VtkSurfaceView(QWidget):
         self._render_if_visible()
 
     def closeEvent(self, event) -> None:  # noqa: N802, ANN001
+        self.cut_widget.Off()
         self.vtk_widget.Finalize()
         super().closeEvent(event)

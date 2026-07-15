@@ -6,11 +6,10 @@ from dataclasses import dataclass
 from typing import Iterable, Sequence
 
 import numpy as np
-from vtk import vtkCellArray, vtkContourTriangulator, vtkPoints, vtkPolyData
+from vtk import vtkCellArray, vtkPoints, vtkPolyData
 from vtk.util.numpy_support import (
     numpy_to_vtk,
     numpy_to_vtkIdTypeArray,
-    vtk_to_numpy,
 )
 
 from femx_studio.model import Boundary, BoundarySource, BoundaryType, SurfaceModel
@@ -84,42 +83,117 @@ def _validate_opening_selection(
 
 
 def _triangulate_loop(surface: SurfaceModel, opening: OpeningLoop) -> np.ndarray:
-    lines = vtkCellArray()
-    for index, point_id in enumerate(opening.point_ids):
-        following = opening.point_ids[(index + 1) % opening.num_edges]
-        lines.InsertNextCell(2, (point_id, following))
+    point_ids = np.asarray(opening.point_ids, dtype=np.int64)
+    coordinates = surface.points()[point_ids]
+    normal = np.asarray(opening.plane_normal, dtype=float)
+    reference = np.zeros(3)
+    reference[int(np.argmin(np.abs(normal)))] = 1.0
+    first_axis = np.cross(normal, reference)
+    first_axis /= np.linalg.norm(first_axis)
+    second_axis = np.cross(normal, first_axis)
+    projected = np.column_stack((coordinates @ first_axis, coordinates @ second_axis))
 
-    contour = vtkPolyData()
-    contour.SetPoints(surface.poly_data.GetPoints())
-    contour.SetLines(lines)
+    def cross2d(first: np.ndarray, second: np.ndarray) -> float:
+        return float(first[0] * second[1] - first[1] * second[0])
 
-    triangulator = vtkContourTriangulator()
-    triangulator.SetInputData(contour)
-    triangulator.TriangulationErrorDisplayOff()
-    triangulator.Update()
-    output = triangulator.GetOutput()
-
-    if triangulator.GetTriangulationError() or output.GetNumberOfPolys() == 0:
-        raise CapGenerationError("VTK failed to triangulate an opening loop")
-    if output.GetNumberOfPoints() != surface.num_points:
-        raise CapGenerationError("cap triangulation changed the surface point indexing")
-
-    offsets = np.asarray(
-        vtk_to_numpy(output.GetPolys().GetOffsetsArray()), dtype=np.int64
+    following = np.roll(projected, -1, axis=0)
+    signed_double_area = sum(
+        cross2d(first, second) for first, second in zip(projected, following, strict=True)
     )
-    if np.any(np.diff(offsets) != 3):
-        raise CapGenerationError("cap triangulation produced a non-triangle polygon")
-    triangles = np.asarray(
-        vtk_to_numpy(output.GetPolys().GetConnectivityArray()), dtype=np.int64
-    ).reshape((-1, 3))
+    if signed_double_area == 0.0:
+        raise CapGenerationError("opening loop has zero projected area")
+    orientation = 1.0 if signed_double_area > 0.0 else -1.0
+    scale = max(float(np.ptp(projected, axis=0).max()), 1.0)
+    area_tolerance = scale * scale * np.finfo(float).eps * 100.0
 
-    if len(triangles) != opening.num_edges - 2:
+    remaining = list(range(opening.num_edges))
+    triangles: list[tuple[int, int, int]] = []
+    while len(remaining) > 3:
+        candidates: list[tuple[float, int, tuple[int, int, int]]] = []
+        for position, current in enumerate(remaining):
+            previous = remaining[position - 1]
+            following_index = remaining[(position + 1) % len(remaining)]
+            first = projected[previous]
+            second = projected[current]
+            third = projected[following_index]
+            double_area = orientation * cross2d(second - first, third - first)
+            if double_area <= 2.0 * area_tolerance:
+                continue
+            candidates.append(
+                (
+                    double_area,
+                    position,
+                    (
+                        int(point_ids[previous]),
+                        int(point_ids[current]),
+                        int(point_ids[following_index]),
+                    ),
+                )
+            )
+
+        selected: tuple[float, int, tuple[int, int, int]] | None = None
+        remaining_array = np.asarray(remaining, dtype=np.int64)
+        for candidate in sorted(candidates, key=lambda item: (-item[0], item[1])):
+            _, position, _ = candidate
+            previous = remaining[position - 1]
+            current = remaining[position]
+            following_index = remaining[(position + 1) % len(remaining)]
+            other_mask = ~np.isin(
+                remaining_array,
+                (previous, current, following_index),
+            )
+            other_points = projected[remaining_array[other_mask]]
+            first = projected[previous]
+            second = projected[current]
+            third = projected[following_index]
+            if len(other_points):
+                side_a = orientation * (
+                    (second[0] - first[0]) * (other_points[:, 1] - first[1])
+                    - (second[1] - first[1]) * (other_points[:, 0] - first[0])
+                )
+                side_b = orientation * (
+                    (third[0] - second[0]) * (other_points[:, 1] - second[1])
+                    - (third[1] - second[1]) * (other_points[:, 0] - second[0])
+                )
+                side_c = orientation * (
+                    (first[0] - third[0]) * (other_points[:, 1] - third[1])
+                    - (first[1] - third[1]) * (other_points[:, 0] - third[0])
+                )
+                contains_vertex = np.any(
+                    np.minimum(np.minimum(side_a, side_b), side_c)
+                    >= -2.0 * area_tolerance
+                )
+                if contains_vertex:
+                    continue
+            selected = candidate
+            break
+
+        if selected is None:
+            raise CapGenerationError(
+                "opening loop cannot be triangulated without degenerate triangles"
+            )
+        _, position, triangle = selected
+        triangles.append(triangle)
+        del remaining[position]
+
+    final = tuple(int(point_ids[index]) for index in remaining)
+    final_coordinates = coordinates[np.asarray(remaining, dtype=np.int64)]
+    final_double_area = np.linalg.norm(
+        np.cross(
+            final_coordinates[1] - final_coordinates[0],
+            final_coordinates[2] - final_coordinates[0],
+        )
+    )
+    if final_double_area <= 2.0 * area_tolerance:
+        raise CapGenerationError("cap triangulation produced a degenerate final triangle")
+    triangles.append(final)
+
+    result = np.asarray(triangles, dtype=np.int64)
+    if len(result) != opening.num_edges - 2:
         raise CapGenerationError(
             "cap triangulation did not produce the expected simple-loop topology"
         )
-    if not set(np.unique(triangles)).issubset(opening.point_ids):
-        raise CapGenerationError("cap triangulation introduced points outside the opening")
-    return triangles.copy()
+    return result
 
 
 def _orient_cap(
@@ -206,11 +280,31 @@ def _boundary_names(
     return result
 
 
+def _boundary_sources(
+    new_ids: tuple[int, ...],
+    source: BoundarySource,
+    boundary_sources: Sequence[BoundarySource] | None,
+) -> tuple[BoundarySource, ...]:
+    if boundary_sources is None:
+        return (BoundarySource(source),) * len(new_ids)
+    if len(boundary_sources) != len(new_ids):
+        raise CapGenerationError(
+            "boundary_sources must match the number of openings"
+        )
+    try:
+        return tuple(BoundarySource(value) for value in boundary_sources)
+    except ValueError as error:
+        raise CapGenerationError(
+            "boundary_sources contains an unknown source"
+        ) from error
+
+
 def cap_openings(
     surface: SurfaceModel,
     openings: Iterable[OpeningLoop] | None = None,
     boundary_names: Sequence[str] | None = None,
     source: BoundarySource = BoundarySource.ORIGINAL_OPENING,
+    boundary_sources: Sequence[BoundarySource] | None = None,
 ) -> CapResult:
     """Attach a separate labeled cap to each selected opening.
 
@@ -238,6 +332,7 @@ def cap_openings(
     first_id = max(surface.boundaries, default=-1) + 1
     new_ids = tuple(range(first_id, first_id + len(selected_openings)))
     names = _boundary_names(surface, new_ids, boundary_names)
+    sources = _boundary_sources(new_ids, source, boundary_sources)
 
     topology = build_edge_topology(surface)
     directed_surface_edges = {
@@ -262,12 +357,14 @@ def cap_openings(
     combined_ids = np.concatenate((surface.boundary_ids(), *cap_ids))
 
     boundaries = dict(surface.boundaries)
-    for index, (boundary_id, name) in enumerate(zip(new_ids, names, strict=True)):
+    for index, (boundary_id, name, boundary_source) in enumerate(
+        zip(new_ids, names, sources, strict=True)
+    ):
         boundaries[boundary_id] = Boundary(
             boundary_id=boundary_id,
             name=name,
             kind=BoundaryType.OTHER,
-            source=source,
+            source=boundary_source,
             color=_CAP_COLORS[index % len(_CAP_COLORS)],
         )
 
@@ -286,6 +383,17 @@ def cap_openings(
         or report.num_degenerate_triangles
         or report.num_duplicate_triangles
     ):
-        raise CapGenerationError("capping produced an invalid surface topology")
+        invalid_counts = {
+            "non-manifold edges": report.num_non_manifold_edges,
+            "orientation issues": report.num_inconsistently_oriented_edges,
+            "degenerate triangles": report.num_degenerate_triangles,
+            "duplicate triangles": report.num_duplicate_triangles,
+        }
+        issues = [
+            f"{name}={count}" for name, count in invalid_counts.items() if count
+        ]
+        raise CapGenerationError(
+            "capping produced an invalid surface topology: " + ", ".join(issues)
+        )
 
     return CapResult(capped, new_ids, triangle_counts, report)

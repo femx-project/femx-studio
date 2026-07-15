@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 
 from femx_studio.gui.panels import (
     BoundaryPanel,
+    CutPanel,
     ImportPanel,
     OpeningsPanel,
     ValidationPanel,
@@ -38,6 +39,7 @@ class MainWindow(QMainWindow):
         self.session = session or StudioSession(self)
         self.import_panel = ImportPanel()
         self.validation_panel = ValidationPanel()
+        self.cut_panel = CutPanel()
         self.openings_panel = OpeningsPanel()
         self.boundary_panel = BoundaryPanel()
         self.vtk_view = VtkSurfaceView()
@@ -64,6 +66,7 @@ class MainWindow(QMainWindow):
         tools_layout = QVBoxLayout(tools)
         tools_layout.addWidget(self.import_panel)
         tools_layout.addWidget(self.validation_panel)
+        tools_layout.addWidget(self.cut_panel)
         tools_layout.addWidget(self.openings_panel)
         tools_layout.addWidget(self.boundary_panel)
         tools_layout.addStretch(1)
@@ -116,12 +119,18 @@ class MainWindow(QMainWindow):
         self.import_panel.import_requested.connect(self.load_surface)
         self.openings_panel.detect_requested.connect(self.detect_openings)
         self.openings_panel.cap_all_requested.connect(self.cap_openings)
+        self.cut_panel.start_requested.connect(self.start_plane_cut)
+        self.cut_panel.flip_requested.connect(self.flip_plane_cut_side)
+        self.cut_panel.apply_requested.connect(self.apply_plane_cut)
+        self.cut_panel.cancel_requested.connect(self.cancel_plane_cut)
+        self.cut_panel.undo_requested.connect(self.undo_plane_cut)
 
     def _connect_session(self) -> None:
         self.session.source_changed.connect(self.import_panel.set_source_path)
         self.session.surface_changed.connect(self.vtk_view.set_surface)
         self.session.surface_changed.connect(lambda _surface: self.fit_action.setEnabled(True))
         self.session.surface_changed.connect(self.openings_panel.set_surface_available)
+        self.session.surface_changed.connect(self.cut_panel.set_surface_available)
         self.session.surface_changed.connect(self.boundary_panel.set_surface)
         self.session.summary_changed.connect(self.import_panel.set_summary)
         self.session.validation_changed.connect(self.validation_panel.set_report)
@@ -129,6 +138,9 @@ class MainWindow(QMainWindow):
         self.session.openings_changed.connect(self.vtk_view.set_openings)
         self.session.boundaries_changed.connect(self.boundary_panel.set_surface)
         self.session.boundaries_changed.connect(self.vtk_view.update_boundary_metadata)
+        self.session.cut_undo_available_changed.connect(
+            self.cut_panel.set_undo_available
+        )
         self.boundary_panel.selection_changed.connect(
             self.vtk_view.set_selected_boundary
         )
@@ -172,6 +184,65 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("Opening detection failed")
             QMessageBox.critical(self, "Could not detect openings", str(error))
             return False
+        return True
+
+    def start_plane_cut(self) -> bool:
+        """Start an interactive, non-destructive plane-cut preview."""
+
+        try:
+            self.vtk_view.start_plane_cut()
+        except Exception as error:
+            self.statusBar().showMessage("Could not start plane cut")
+            QMessageBox.critical(self, "Could not start plane cut", str(error))
+            return False
+        self.cut_panel.set_active(True)
+        self.statusBar().showMessage("Drag or rotate the plane, then apply the cut")
+        return True
+
+    def flip_plane_cut_side(self) -> bool:
+        """Switch which side of the preview plane will be retained."""
+
+        try:
+            self.vtk_view.flip_plane_cut_side()
+        except Exception as error:
+            QMessageBox.critical(self, "Could not flip plane cut", str(error))
+            return False
+        return True
+
+    def apply_plane_cut(self) -> bool:
+        """Commit the plane currently displayed in the 3D view."""
+
+        try:
+            origin, normal, keep_positive = self.vtk_view.plane_cut_parameters()
+            self.session.apply_plane_cut(
+                origin,
+                normal,
+                keep_positive=keep_positive,
+            )
+        except Exception as error:
+            self.statusBar().showMessage("Plane cut failed")
+            QMessageBox.critical(self, "Could not apply plane cut", str(error))
+            return False
+        self.cut_panel.set_active(False)
+        return True
+
+    def cancel_plane_cut(self) -> None:
+        """Discard the current plane-cut preview."""
+
+        self.vtk_view.cancel_plane_cut()
+        self.cut_panel.set_active(False)
+        self.statusBar().showMessage("Plane cut canceled")
+
+    def undo_plane_cut(self) -> bool:
+        """Restore the surface from immediately before the last cut."""
+
+        try:
+            self.session.undo_plane_cut()
+        except Exception as error:
+            self.statusBar().showMessage("Could not undo plane cut")
+            QMessageBox.critical(self, "Could not undo plane cut", str(error))
+            return False
+        self.cut_panel.set_active(False)
         return True
 
     def cap_openings(self) -> bool:

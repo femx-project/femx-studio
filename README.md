@@ -12,9 +12,9 @@ python -m femx_studio
 The editable install also provides the `femx-studio` command.
 
 The current GUI can load and validate an STL or PLY surface, detect existing
-opening loops, preview them in the 3D view, and create separately labeled cap
-boundaries. Cap names and semantic types can then be edited from the boundary
-table.
+opening loops, create interactive plane-cut previews, retain either side of a
+cut, and create separately labeled cap boundaries. Plane cuts can be undone,
+and cap names and semantic types can then be edited from the boundary table.
 
 The first implementation target is a vascular preprocessing workflow that
 turns a labeled, watertight surface into a Gmsh tetrahedral mesh with named

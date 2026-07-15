@@ -7,7 +7,7 @@ from PySide6.QtTest import QSignalSpy
 from vtk import vtkPLYWriter, vtkSTLWriter
 
 from femx_studio.gui import StudioSession
-from femx_studio.model import BoundaryType
+from femx_studio.model import BoundarySource, BoundaryType
 from tests.helpers import capped_cylinder_surface, open_cylinder_surface
 
 
@@ -15,6 +15,14 @@ def _write_stl(path: Path) -> None:
     writer = vtkSTLWriter()
     writer.SetFileName(str(path))
     writer.SetInputData(capped_cylinder_surface(resolution=12).poly_data)
+    writer.SetFileTypeToBinary()
+    assert writer.Write() == 1
+
+
+def _write_open_stl(path: Path) -> None:
+    writer = vtkSTLWriter()
+    writer.SetFileName(str(path))
+    writer.SetInputData(open_cylinder_surface(resolution=12).poly_data)
     writer.SetFileTypeToBinary()
     assert writer.Write() == 1
 
@@ -111,3 +119,62 @@ def test_detects_and_caps_openings_as_one_session_transition(
         session.update_boundary(2, "inlet", BoundaryType.OUTLET)
 
     assert session.surface.boundaries[2].name == "boundary_2"
+
+
+def test_applies_caps_and_undoes_plane_cut(qtbot, tmp_path: Path) -> None:
+    path = tmp_path / "vessel.stl"
+    _write_stl(path)
+    session = StudioSession()
+    original = session.load_surface(path, "mm")
+    surface_spy = QSignalSpy(session.surface_changed)
+    undo_spy = QSignalSpy(session.cut_undo_available_changed)
+
+    cut = session.apply_plane_cut(
+        origin=(0.0, 0.0, 1.0),
+        normal=(0.0, 0.0, 1.0),
+    )
+
+    assert session.surface is cut.surface
+    assert session.validation is cut.validation
+    assert not session.validation.is_valid_for_meshing
+    assert surface_spy.count() == 1
+    assert undo_spy.at(0) == [True]
+
+    openings = session.detect_openings()
+    capped = session.cap_detected_openings()
+
+    assert len(openings) == 1
+    assert capped.validation.is_valid_for_meshing
+    created = capped.created_boundary_ids[0]
+    assert capped.surface.boundaries[created].source is BoundarySource.CUT
+
+    restored = session.undo_plane_cut()
+
+    assert restored is original
+    assert session.surface is original
+    assert session.validation.is_valid_for_meshing
+    assert surface_spy.count() == 3
+    assert undo_spy.at(1) == [False]
+
+
+def test_preserves_original_opening_source_across_plane_cut(
+    qtbot,
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "open-vessel.stl"
+    _write_open_stl(path)
+    session = StudioSession()
+    session.load_surface(path, "mm")
+
+    session.apply_plane_cut(
+        origin=(0.0, 0.0, 1.0),
+        normal=(0.0, 0.0, 1.0),
+    )
+    result = session.cap_detected_openings()
+
+    sources = [
+        result.surface.boundaries[boundary_id].source
+        for boundary_id in result.created_boundary_ids
+    ]
+    assert sources.count(BoundarySource.ORIGINAL_OPENING) == 1
+    assert sources.count(BoundarySource.CUT) == 1

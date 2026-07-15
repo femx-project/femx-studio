@@ -3,12 +3,14 @@
 from pathlib import Path
 
 import numpy as np
+import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QCursor, QGuiApplication
-from vtk import vtkPLYWriter, vtkSTLWriter
+from vtk import vtkCutter, vtkPLYWriter, vtkSTLWriter
 from vtk.util.numpy_support import vtk_to_numpy
 
 from femx_studio.gui import MainWindow, VtkSurfaceView
+from femx_studio.model import BoundarySource
 from tests.helpers import capped_cylinder_surface, open_cylinder_surface
 
 
@@ -87,6 +89,36 @@ def test_vtk_view_maps_boundary_metadata_to_cell_colors(qtbot) -> None:
     assert view.vtk_widget.cursor().shape() is Qt.CursorShape.ArrowCursor
 
 
+def test_vtk_view_previews_flips_and_cancels_plane_cut(qtbot) -> None:
+    assert vtkCutter().GetClassName() == "vtkCutter"
+    view = VtkSurfaceView()
+    qtbot.addWidget(view)
+    view.set_surface(capped_cylinder_surface(resolution=8))
+
+    view.start_plane_cut()
+    origin, normal, keep_positive = view.plane_cut_parameters()
+    view.cut_triangles.Update()
+
+    assert view.cut_active
+    assert view.cut_widget.GetEnabled()
+    assert origin == pytest.approx((0.0, 0.0, 1.0))
+    assert normal == pytest.approx((0.0, 0.0, 1.0))
+    assert keep_positive
+    assert view.cut_triangles.GetOutput().GetBounds()[4] == pytest.approx(1.0)
+
+    view.flip_plane_cut_side()
+    view.cut_triangles.Update()
+
+    assert view.plane_cut_parameters()[2] is False
+    assert view.cut_triangles.GetOutput().GetBounds()[5] == pytest.approx(1.0)
+
+    view.cancel_plane_cut()
+
+    assert not view.cut_active
+    assert not view.cut_widget.GetEnabled()
+    assert view.mapper.GetInput() is view.display_poly_data
+
+
 def test_opening_workflow_updates_overlay_caps_and_boundaries(
     qtbot,
     tmp_path: Path,
@@ -130,3 +162,33 @@ def test_opening_workflow_updates_overlay_caps_and_boundaries(
     assert window.boundary_panel.table.item(1, 1).text() == "inlet"
     assert window.boundary_panel.selected_boundary_id == 1
     assert window.vtk_view.selected_boundary_id == 1
+
+
+def test_plane_cut_workflow_applies_caps_and_undoes(qtbot, tmp_path: Path) -> None:
+    path = tmp_path / "vessel.stl"
+    _write_stl(path)
+    window = MainWindow()
+    qtbot.addWidget(window)
+    assert window.load_surface(str(path), "mm")
+    original = window.session.surface
+
+    assert window.start_plane_cut()
+    assert window.vtk_view.cut_active
+    assert window.cut_panel.apply_button.isEnabled()
+    assert window.apply_plane_cut()
+
+    assert not window.vtk_view.cut_active
+    assert window.session.surface is not original
+    assert len(window.session.openings) == 1
+    assert window.openings_panel.cap_all_button.isEnabled()
+    assert window.cut_panel.undo_button.isEnabled()
+    assert window.validation_panel.status_value.text().startswith("Open surface")
+
+    assert window.cap_openings()
+    created_id = max(window.session.surface.boundaries)
+    assert window.session.surface.boundaries[created_id].source is BoundarySource.CUT
+    assert window.validation_panel.status_value.text() == "Ready for volume meshing"
+
+    assert window.undo_plane_cut()
+    assert window.session.surface is original
+    assert not window.cut_panel.undo_button.isEnabled()

@@ -54,6 +54,25 @@ def test_closed_surface_is_returned_without_new_boundaries() -> None:
     assert result.validation.is_valid_for_meshing
 
 
+def test_assigns_a_source_to_each_created_boundary() -> None:
+    original = open_cylinder_surface()
+
+    result = cap_openings(
+        original,
+        boundary_sources=(BoundarySource.ORIGINAL_OPENING, BoundarySource.CUT),
+    )
+
+    assert result.surface.boundaries[1].source is BoundarySource.ORIGINAL_OPENING
+    assert result.surface.boundaries[2].source is BoundarySource.CUT
+
+
+def test_rejects_mismatched_boundary_sources() -> None:
+    original = open_cylinder_surface()
+
+    with pytest.raises(CapGenerationError, match="boundary_sources"):
+        cap_openings(original, boundary_sources=(BoundarySource.CUT,))
+
+
 def test_rejects_duplicate_opening_selection() -> None:
     original = open_cylinder_surface()
     opening = detect_openings(original)[0]

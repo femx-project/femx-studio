@@ -6,19 +6,39 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal
 
-from femx_studio.model import Boundary, BoundaryType, SurfaceModel
+from femx_studio.model import Boundary, BoundarySource, BoundaryType, SurfaceModel
 from femx_studio.processing import (
     CapResult,
     OpeningLoop,
+    PlaneCutResult,
     SurfaceSummary,
     SurfaceValidationReport,
     cap_openings,
+    cut_surface_with_plane,
     detect_openings,
     load_ply as _load_ply,
     load_stl as _load_stl,
     summarize_surface,
     validate_surface,
 )
+
+
+OpeningSignature = tuple[tuple[float, float, float], ...]
+
+
+def _opening_signature(
+    surface: SurfaceModel,
+    opening: OpeningLoop,
+) -> OpeningSignature:
+    """Identify an unchanged opening independently of VTK point numbering."""
+
+    coordinates = surface.points()[list(opening.point_ids)]
+    return tuple(
+        sorted(
+            tuple(float(value) for value in coordinate)
+            for coordinate in coordinates
+        )
+    )
 
 
 class StudioSession(QObject):
@@ -35,6 +55,7 @@ class StudioSession(QObject):
     validation_changed = Signal(object)
     openings_changed = Signal(object)
     boundaries_changed = Signal(object)
+    cut_undo_available_changed = Signal(bool)
     status_message = Signal(str)
 
     def __init__(self, parent: QObject | None = None) -> None:
@@ -44,6 +65,10 @@ class StudioSession(QObject):
         self.summary: SurfaceSummary | None = None
         self.validation: SurfaceValidationReport | None = None
         self.openings: tuple[OpeningLoop, ...] = ()
+        self._opening_sources: tuple[BoundarySource, ...] = ()
+        self._surface_before_cut: SurfaceModel | None = None
+        self._openings_before_cut: tuple[OpeningLoop, ...] = ()
+        self._opening_sources_before_cut: tuple[BoundarySource, ...] = ()
 
     def load_surface(self, path: str | Path, length_unit: str = "mm") -> SurfaceModel:
         """Import an STL or PLY, validate it, and publish the session state."""
@@ -70,12 +95,17 @@ class StudioSession(QObject):
         self.summary = summary
         self.validation = validation
         self.openings = ()
+        self._opening_sources = ()
+        self._surface_before_cut = None
+        self._openings_before_cut = ()
+        self._opening_sources_before_cut = ()
 
         self.source_changed.emit(str(source_path))
         self.surface_changed.emit(surface)
         self.summary_changed.emit(summary)
         self.validation_changed.emit(validation)
         self.openings_changed.emit(self.openings)
+        self.cut_undo_available_changed.emit(False)
         self.status_message.emit(
             f"Loaded {source_path.name}: {summary.num_triangles:,} triangles"
         )
@@ -85,6 +115,104 @@ class StudioSession(QObject):
         """Backward-compatible alias for :meth:`load_surface`."""
 
         return self.load_surface(path, length_unit)
+
+    def apply_plane_cut(
+        self,
+        origin: tuple[float, float, float],
+        normal: tuple[float, float, float],
+        *,
+        keep_positive: bool = True,
+    ) -> PlaneCutResult:
+        """Apply a plane cut and retain one previous surface for undo."""
+
+        if self.surface is None:
+            raise RuntimeError("load a surface before cutting")
+
+        previous_surface = self.surface
+        known_sources = {
+            _opening_signature(previous_surface, opening): source
+            for opening, source in zip(
+                self.openings, self._opening_sources, strict=True
+            )
+        }
+        previous_openings = detect_openings(previous_surface)
+        previous_sources = {
+            _opening_signature(previous_surface, opening): known_sources.get(
+                _opening_signature(previous_surface, opening),
+                BoundarySource.ORIGINAL_OPENING,
+            )
+            for opening in previous_openings
+        }
+        result = cut_surface_with_plane(
+            previous_surface,
+            origin,
+            normal,
+            keep_positive=keep_positive,
+        )
+        summary = summarize_surface(result.surface)
+
+        self._surface_before_cut = previous_surface
+        self._openings_before_cut = self.openings
+        self._opening_sources_before_cut = self._opening_sources
+        self.surface = result.surface
+        self.summary = summary
+        self.validation = result.validation
+        self.openings = detect_openings(result.surface)
+        self._opening_sources = tuple(
+            previous_sources.get(
+                _opening_signature(result.surface, opening),
+                BoundarySource.CUT,
+            )
+            for opening in self.openings
+        )
+
+        self.surface_changed.emit(result.surface)
+        self.summary_changed.emit(summary)
+        self.validation_changed.emit(result.validation)
+        self.openings_changed.emit(self.openings)
+        self.cut_undo_available_changed.emit(True)
+        fragments = (
+            f"; discarded {result.num_discarded_components} disconnected fragment(s)"
+            if result.num_discarded_components
+            else ""
+        )
+        slivers = (
+            f"; removed {result.num_discarded_degenerate_triangles} numerical sliver(s)"
+            if result.num_discarded_degenerate_triangles
+            else ""
+        )
+        self.status_message.emit(
+            f"Cut surface: {result.output_num_triangles:,} triangles remain; "
+            f"detected {len(self.openings)} opening(s){fragments}{slivers}"
+        )
+        return result
+
+    def undo_plane_cut(self) -> SurfaceModel:
+        """Restore the surface that existed immediately before the last cut."""
+
+        if self._surface_before_cut is None:
+            raise RuntimeError("no plane cut is available to undo")
+
+        surface = self._surface_before_cut
+        summary = summarize_surface(surface)
+        validation = validate_surface(surface)
+
+        self.surface = surface
+        self.summary = summary
+        self.validation = validation
+        self.openings = self._openings_before_cut
+        self._opening_sources = self._opening_sources_before_cut
+        self._surface_before_cut = None
+        self._openings_before_cut = ()
+        self._opening_sources_before_cut = ()
+
+        self.surface_changed.emit(surface)
+        self.summary_changed.emit(summary)
+        self.validation_changed.emit(validation)
+        self.openings_changed.emit(self.openings)
+        self.cut_undo_available_changed.emit(False)
+        self.status_message.emit("Undid the last plane cut")
+        return surface
 
     def load_ply(self, path: str | Path, length_unit: str = "mm") -> SurfaceModel:
         """Load a PLY through the generic surface-import path."""
@@ -96,8 +224,21 @@ class StudioSession(QObject):
 
         if self.surface is None:
             raise RuntimeError("load a surface before detecting openings")
+        known_sources = {
+            _opening_signature(self.surface, opening): source
+            for opening, source in zip(
+                self.openings, self._opening_sources, strict=True
+            )
+        }
         openings = detect_openings(self.surface)
         self.openings = openings
+        self._opening_sources = tuple(
+            known_sources.get(
+                _opening_signature(self.surface, opening),
+                BoundarySource.ORIGINAL_OPENING,
+            )
+            for opening in openings
+        )
         self.openings_changed.emit(openings)
         self.status_message.emit(f"Detected {len(openings)} opening(s)")
         return openings
@@ -110,13 +251,18 @@ class StudioSession(QObject):
         if not self.openings:
             raise RuntimeError("detect one or more openings before creating caps")
 
-        result = cap_openings(self.surface, self.openings)
+        result = cap_openings(
+            self.surface,
+            self.openings,
+            boundary_sources=self._opening_sources,
+        )
         summary = summarize_surface(result.surface)
 
         self.surface = result.surface
         self.summary = summary
         self.validation = result.validation
         self.openings = ()
+        self._opening_sources = ()
 
         self.surface_changed.emit(result.surface)
         self.summary_changed.emit(summary)
