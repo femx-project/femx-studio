@@ -13,6 +13,7 @@ from vtk.util.numpy_support import vtk_to_numpy
 
 from femx_studio.gui import MainWindow, VtkSurfaceView
 from femx_studio.gui.main_window import _configure_file_dialog
+from femx_studio.gui.panels import BoundaryPanel
 from femx_studio.model import BoundarySource
 from tests.helpers import capped_cylinder_surface, open_cylinder_surface
 
@@ -298,6 +299,11 @@ def test_opening_workflow_updates_overlay_caps_and_boundaries(
     assert not window.openings_panel.cap_all_button.isEnabled()
     assert not window.vtk_view.openings_actor.GetVisibility()
     assert window.boundary_panel.table.rowCount() == 3
+    assert window.boundary_panel.table.columnCount() == 4
+    assert [
+        window.boundary_panel.table.horizontalHeaderItem(column).text()
+        for column in range(4)
+    ] == ["Name", "Type", "Source", "Triangles"]
     assert window.validation_panel.status_value.text() == "Ready for volume meshing"
     assert window.meshing_panel.generate_button.isEnabled()
 
@@ -324,9 +330,51 @@ def test_opening_workflow_updates_overlay_caps_and_boundaries(
 
     assert window.session.surface.boundaries[1].name == "inlet"
     assert window.session.surface.boundaries[1].kind.value == "inlet"
-    assert window.boundary_panel.table.item(1, 1).text() == "inlet"
+    assert window.boundary_panel.table.item(1, 0).text() == "inlet"
     assert window.boundary_panel.selected_boundary_id == 1
     assert window.vtk_view.selected_boundary_id == 1
+
+    window.boundary_panel.table.clearSelection()
+
+    assert window.boundary_panel.selected_boundary_id is None
+    assert window.vtk_view.selected_boundary_id is None
+    assert not window.vtk_view.selection_actor.GetVisibility()
+    assert not window.boundary_panel.name_edit.isEnabled()
+
+
+def test_boundary_panel_toggles_selected_row_on_second_click(qtbot) -> None:
+    panel = BoundaryPanel()
+    qtbot.addWidget(panel)
+    panel.resize(520, 420)
+    panel.set_surface(capped_cylinder_surface(resolution=8))
+    panel.show()
+    qtbot.waitExposed(panel)
+
+    selected_cell = panel.table.visualRect(panel.table.model().index(1, 0))
+    assert selected_cell.isValid()
+
+    qtbot.mouseClick(
+        panel.table.viewport(),
+        Qt.MouseButton.LeftButton,
+        pos=selected_cell.center(),
+    )
+    assert panel.selected_boundary_id == 1
+    assert panel.name_edit.isEnabled()
+
+    qtbot.mouseClick(
+        panel.table.viewport(),
+        Qt.MouseButton.LeftButton,
+        pos=selected_cell.center(),
+    )
+    assert panel.selected_boundary_id is None
+    assert not panel.name_edit.isEnabled()
+
+    qtbot.mouseClick(
+        panel.table.viewport(),
+        Qt.MouseButton.LeftButton,
+        pos=selected_cell.center(),
+    )
+    assert panel.selected_boundary_id == 1
 
 
 def test_plane_cut_workflow_applies_caps_and_undoes(qtbot, tmp_path: Path) -> None:
