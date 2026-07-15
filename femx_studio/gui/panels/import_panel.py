@@ -45,6 +45,10 @@ class ImportPanel(QWidget):
         self.unit_combo = QComboBox()
         self.unit_combo.setObjectName("lengthUnitCombo")
         self.unit_combo.addItems(("mm", "cm", "m"))
+        self.unit_combo.setToolTip(
+            "STL and PLY coordinates have no built-in length unit. "
+            "Choose how their stored coordinate values should be interpreted."
+        )
 
         self.import_button = QPushButton("Load")
         self.import_button.setObjectName("importButton")
@@ -56,7 +60,13 @@ class ImportPanel(QWidget):
 
         controls = QFormLayout()
         controls.addRow("File", path_layout)
-        controls.addRow("Length unit", self.unit_combo)
+        self.coordinate_unit_label = QLabel("Interpret coordinates as")
+        self.coordinate_unit_label.setObjectName("coordinateUnitLabel")
+        coordinate_unit_layout = QVBoxLayout()
+        coordinate_unit_layout.setSpacing(4)
+        coordinate_unit_layout.addWidget(self.coordinate_unit_label)
+        coordinate_unit_layout.addWidget(self.unit_combo)
+        controls.addRow(coordinate_unit_layout)
         controls.addRow("", self.import_button)
 
         self.points_value = QLabel("—")

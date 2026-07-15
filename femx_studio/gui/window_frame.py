@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QRectF, Qt
-from PySide6.QtGui import QMouseEvent, QPainterPath, QRegion
+from PySide6.QtGui import QCursor, QMouseEvent, QPainterPath, QRegion
 from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 
 
 _CORNER_RADIUS = 10.0
-_RESIZE_MARGIN = 7
+_RESIZE_MARGIN = 9
 
 
 class WindowTitleBar(QWidget):
@@ -276,6 +276,12 @@ class FramelessWindowController(QObject):
                 self._resize_manually(event.globalPosition().toPoint())
                 return True
             self._set_resize_cursor(self.edges_at(event.globalPosition().toPoint()))
+        elif event.type() in (QEvent.Type.Enter, QEvent.Type.HoverMove):
+            # Native children such as the VTK render window can consume the
+            # first mouse-move event at the frame. Refresh from the global
+            # pointer position as soon as any child is entered or hovered so
+            # the resize direction is still visible at every window edge.
+            self._set_resize_cursor(self.edges_at(QCursor.pos()))
         elif event.type() == QEvent.Type.MouseButtonPress and isinstance(
             event,
             QMouseEvent,

@@ -35,6 +35,10 @@ def test_main_window_loads_stl_and_updates_workflow_panels(
     qtbot.addWidget(window)
 
     assert window.import_panel.testAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+    assert window.import_panel.coordinate_unit_label.text() == (
+        "Interpret coordinates as"
+    )
+    assert "no built-in length unit" in window.import_panel.unit_combo.toolTip()
     pointer_screen = QGuiApplication.screenAt(QCursor.pos())
     available = (pointer_screen or window.screen()).availableGeometry()
     assert window.width() <= available.width()
@@ -110,6 +114,21 @@ def test_main_window_uses_black_client_title_bar(qtbot) -> None:
     for position, expected_edges in resize_points.items():
         assert controller.edges_at(window.mapToGlobal(position)) == expected_edges
     assert not controller.edges_at(window.mapToGlobal(window.rect().center()))
+
+    cursor_shapes = {
+        Qt.Edge.LeftEdge: Qt.CursorShape.SizeHorCursor,
+        Qt.Edge.TopEdge: Qt.CursorShape.SizeVerCursor,
+        Qt.Edge.TopEdge | Qt.Edge.LeftEdge: Qt.CursorShape.SizeFDiagCursor,
+        Qt.Edge.TopEdge | Qt.Edge.RightEdge: Qt.CursorShape.SizeBDiagCursor,
+    }
+    try:
+        for edges, expected_shape in cursor_shapes.items():
+            controller._set_resize_cursor(edges)
+            cursor = QGuiApplication.overrideCursor()
+            assert cursor is not None
+            assert cursor.shape() == expected_shape
+    finally:
+        controller._restore_cursor()
 
     original_geometry = window.geometry()
     controller._manual_resize_edges = Qt.Edge.RightEdge | Qt.Edge.BottomEdge
