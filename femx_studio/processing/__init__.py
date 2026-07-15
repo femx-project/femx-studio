@@ -1,0 +1,28 @@
+"""GUI-independent VTK surface processing."""
+
+from .capping import CapGenerationError, CapResult, cap_openings
+from .openings import OpeningDetectionError, OpeningLoop, detect_openings
+from .stl import StlLoadError, SurfaceSummary, load_stl, summarize_surface
+from .validation import (
+    EdgeTopology,
+    SurfaceValidationReport,
+    build_edge_topology,
+    validate_surface,
+)
+
+__all__ = [
+    "EdgeTopology",
+    "CapGenerationError",
+    "CapResult",
+    "OpeningDetectionError",
+    "OpeningLoop",
+    "StlLoadError",
+    "SurfaceSummary",
+    "SurfaceValidationReport",
+    "build_edge_topology",
+    "cap_openings",
+    "detect_openings",
+    "load_stl",
+    "summarize_surface",
+    "validate_surface",
+]
