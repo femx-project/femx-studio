@@ -38,6 +38,9 @@ def test_main_window_loads_stl_and_updates_workflow_panels(
     assert window.import_panel.testAttribute(Qt.WidgetAttribute.WA_StyledBackground)
     assert window.import_panel.coordinate_unit_label.text() == "Coordinates"
     assert "no built-in length unit" in window.import_panel.unit_combo.toolTip()
+    assert window.import_panel.browse_button.minimumWidth() == (
+        window.import_panel.import_button.minimumWidth()
+    )
     pointer_screen = QGuiApplication.screenAt(QCursor.pos())
     available = (pointer_screen or window.screen()).availableGeometry()
     assert window.width() <= available.width()

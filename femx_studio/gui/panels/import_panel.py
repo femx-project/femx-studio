@@ -37,6 +37,11 @@ class ImportPanel(QWidget):
 
         self.browse_button = QPushButton("Browse…")
         self.browse_button.setObjectName("browseButton")
+        self.browse_button.setSizePolicy(
+            QSizePolicy.Policy.Maximum,
+            QSizePolicy.Policy.Fixed,
+        )
+        self.browse_button.setMinimumWidth(82)
         self.browse_button.clicked.connect(self.browse_requested)
 
         path_layout = QHBoxLayout()

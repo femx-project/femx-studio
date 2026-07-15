@@ -335,6 +335,7 @@ QPushButton:disabled {
 }
 
 QPushButton#planeCutToolButton,
+QPushButton#browseButton,
 QPushButton#importButton {
     min-height: 19px;
     max-height: 19px;
@@ -348,12 +349,14 @@ QPushButton#importButton {
 }
 
 QPushButton#planeCutToolButton:hover,
+QPushButton#browseButton:hover,
 QPushButton#importButton:hover {
     background-color: #2e3339;
     border-color: #59616b;
 }
 
 QPushButton#planeCutToolButton:disabled,
+QPushButton#browseButton:disabled,
 QPushButton#importButton:disabled {
     background-color: #22262b;
     color: #676e77;
