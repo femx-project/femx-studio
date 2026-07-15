@@ -1,0 +1,101 @@
+"""STL selection and imported-surface summary panel."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import Signal
+from PySide6.QtWidgets import (
+    QComboBox,
+    QFormLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from femx_studio.processing import SurfaceSummary
+
+
+class ImportPanel(QWidget):
+    """Collect import settings and present basic surface measurements."""
+
+    browse_requested = Signal()
+    import_requested = Signal(str, str)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("importPanel")
+
+        title = QLabel("Import STL")
+        title.setObjectName("panelTitle")
+
+        self.path_edit = QLineEdit()
+        self.path_edit.setObjectName("sourcePathEdit")
+        self.path_edit.setPlaceholderText("Select an STL file")
+
+        self.browse_button = QPushButton("Browse…")
+        self.browse_button.setObjectName("browseButton")
+        self.browse_button.clicked.connect(self.browse_requested)
+
+        path_layout = QHBoxLayout()
+        path_layout.addWidget(self.path_edit, 1)
+        path_layout.addWidget(self.browse_button)
+
+        self.unit_combo = QComboBox()
+        self.unit_combo.setObjectName("lengthUnitCombo")
+        self.unit_combo.addItems(("mm", "cm", "m"))
+
+        self.import_button = QPushButton("Load")
+        self.import_button.setObjectName("importButton")
+        self.import_button.setEnabled(False)
+        self.import_button.clicked.connect(self._request_import)
+        self.path_edit.textChanged.connect(
+            lambda text: self.import_button.setEnabled(bool(text.strip()))
+        )
+
+        controls = QFormLayout()
+        controls.addRow("File", path_layout)
+        controls.addRow("Length unit", self.unit_combo)
+        controls.addRow("", self.import_button)
+
+        self.points_value = QLabel("—")
+        self.points_value.setObjectName("pointsValue")
+        self.triangles_value = QLabel("—")
+        self.triangles_value.setObjectName("trianglesValue")
+        self.dimensions_value = QLabel("—")
+        self.dimensions_value.setObjectName("dimensionsValue")
+        self.area_value = QLabel("—")
+        self.area_value.setObjectName("areaValue")
+
+        summary = QFormLayout()
+        summary.addRow("Points", self.points_value)
+        summary.addRow("Triangles", self.triangles_value)
+        summary.addRow("Dimensions", self.dimensions_value)
+        summary.addRow("Surface area", self.area_value)
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(title)
+        layout.addLayout(controls)
+        layout.addSpacing(8)
+        layout.addLayout(summary)
+
+    @property
+    def length_unit(self) -> str:
+        return self.unit_combo.currentText()
+
+    def set_source_path(self, path: str) -> None:
+        self.path_edit.setText(path)
+
+    def set_summary(self, summary: SurfaceSummary) -> None:
+        unit = summary.length_unit
+        dimensions = " × ".join(f"{value:.6g}" for value in summary.dimensions)
+        self.points_value.setText(f"{summary.num_points:,}")
+        self.triangles_value.setText(f"{summary.num_triangles:,}")
+        self.dimensions_value.setText(f"{dimensions} {unit}")
+        self.area_value.setText(f"{summary.surface_area:.6g} {unit}²")
+
+    def _request_import(self) -> None:
+        path = self.path_edit.text().strip()
+        if path:
+            self.import_requested.emit(path, self.length_unit)

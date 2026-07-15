@@ -1,0 +1,88 @@
+"""Tests for the GUI-to-domain session adapter."""
+
+from pathlib import Path
+
+import pytest
+from PySide6.QtTest import QSignalSpy
+from vtk import vtkSTLWriter
+
+from femx_studio.gui import StudioSession
+from femx_studio.model import BoundaryType
+from tests.helpers import capped_cylinder_surface, open_cylinder_surface
+
+
+def _write_stl(path: Path) -> None:
+    writer = vtkSTLWriter()
+    writer.SetFileName(str(path))
+    writer.SetInputData(capped_cylinder_surface(resolution=12).poly_data)
+    writer.SetFileTypeToBinary()
+    assert writer.Write() == 1
+
+
+def test_load_stl_publishes_complete_session_state(qtbot, tmp_path: Path) -> None:
+    path = tmp_path / "vessel.stl"
+    _write_stl(path)
+    session = StudioSession()
+    surface_spy = QSignalSpy(session.surface_changed)
+    summary_spy = QSignalSpy(session.summary_changed)
+    validation_spy = QSignalSpy(session.validation_changed)
+
+    surface = session.load_stl(path, "mm")
+
+    assert session.source_path == path.resolve()
+    assert session.surface is surface
+    assert session.summary is not None
+    assert session.summary.num_triangles == surface.num_triangles
+    assert session.validation is not None
+    assert session.validation.is_valid_for_meshing
+    assert surface.length_unit == "mm"
+    assert surface_spy.count() == 1
+    assert summary_spy.count() == 1
+    assert validation_spy.count() == 1
+
+
+def test_detects_and_caps_openings_as_one_session_transition(
+    qtbot,
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "open-vessel.stl"
+    writer = vtkSTLWriter()
+    writer.SetFileName(str(path))
+    writer.SetInputData(open_cylinder_surface(resolution=12).poly_data)
+    writer.SetFileTypeToBinary()
+    assert writer.Write() == 1
+
+    session = StudioSession()
+    session.load_stl(path, "mm")
+    openings_spy = QSignalSpy(session.openings_changed)
+    surface_spy = QSignalSpy(session.surface_changed)
+
+    openings = session.detect_openings()
+
+    assert len(openings) == 2
+    assert openings_spy.count() == 1
+    assert all(opening.num_edges == 12 for opening in openings)
+
+    result = session.cap_detected_openings()
+
+    assert result.created_boundary_ids == (1, 2)
+    assert session.surface is result.surface
+    assert session.openings == ()
+    assert session.validation is result.validation
+    assert session.validation.is_valid_for_meshing
+    assert surface_spy.count() == 1
+    assert openings_spy.count() == 2
+
+    surface_before_edit = session.surface
+    updated = session.update_boundary(1, "inlet", BoundaryType.INLET)
+
+    assert updated.boundary_id == 1
+    assert updated.name == "inlet"
+    assert updated.kind is BoundaryType.INLET
+    assert session.surface.poly_data is surface_before_edit.poly_data
+    assert session.surface.boundaries[2].name == "boundary_2"
+
+    with pytest.raises(ValueError, match="unique"):
+        session.update_boundary(2, "inlet", BoundaryType.OUTLET)
+
+    assert session.surface.boundaries[2].name == "boundary_2"

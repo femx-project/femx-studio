@@ -1,0 +1,191 @@
+"""Main application window for the surface preprocessing workflow."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QAction, QCursor, QGuiApplication, QKeySequence
+from PySide6.QtWidgets import (
+    QFileDialog,
+    QMainWindow,
+    QMessageBox,
+    QScrollArea,
+    QSplitter,
+    QToolBar,
+    QVBoxLayout,
+    QWidget,
+)
+
+from femx_studio.gui.panels import (
+    BoundaryPanel,
+    ImportPanel,
+    OpeningsPanel,
+    ValidationPanel,
+)
+from femx_studio.gui.session import StudioSession
+from femx_studio.gui.vtk_view import VtkSurfaceView
+
+
+class MainWindow(QMainWindow):
+    """Compose workflow panels and the central VTK surface view."""
+
+    def __init__(self, session: StudioSession | None = None, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("mainWindow")
+        self.setWindowTitle("femx-studio — Surface Preprocessing")
+        self.setCursor(Qt.CursorShape.ArrowCursor)
+        self._set_initial_window_geometry()
+
+        self.session = session or StudioSession(self)
+        self.import_panel = ImportPanel()
+        self.validation_panel = ValidationPanel()
+        self.openings_panel = OpeningsPanel()
+        self.boundary_panel = BoundaryPanel()
+        self.vtk_view = VtkSurfaceView()
+
+        self._build_central_widget()
+        self._build_actions()
+        self._connect_session()
+        self.statusBar().showMessage("Ready")
+
+    def _set_initial_window_geometry(self) -> None:
+        """Keep the decorated window inside the current screen."""
+
+        screen = QGuiApplication.screenAt(QCursor.pos()) or self.screen()
+        available = screen.availableGeometry()
+        width = min(1200, max(720, available.width() - 120))
+        height = min(760, max(520, available.height() - 150))
+        self.resize(width, height)
+        self.move(available.center() - self.rect().center())
+
+    def _build_central_widget(self) -> None:
+        tools = QWidget()
+        tools.setMinimumWidth(300)
+        tools.setMaximumWidth(440)
+        tools_layout = QVBoxLayout(tools)
+        tools_layout.addWidget(self.import_panel)
+        tools_layout.addWidget(self.validation_panel)
+        tools_layout.addWidget(self.openings_panel)
+        tools_layout.addWidget(self.boundary_panel)
+        tools_layout.addStretch(1)
+
+        scroll_area = QScrollArea()
+        scroll_area.setWidgetResizable(True)
+        scroll_area.setFrameShape(QScrollArea.Shape.NoFrame)
+        scroll_area.setWidget(tools)
+
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+        splitter.setObjectName("mainSplitter")
+        splitter.addWidget(scroll_area)
+        splitter.addWidget(self.vtk_view)
+        splitter.setStretchFactor(0, 0)
+        splitter.setStretchFactor(1, 1)
+        splitter.setSizes((340, 860))
+        self.setCentralWidget(splitter)
+
+    def _build_actions(self) -> None:
+        self.open_action = QAction("Open STL…", self)
+        self.open_action.setObjectName("openStlAction")
+        self.open_action.setShortcut(QKeySequence.StandardKey.Open)
+        self.open_action.triggered.connect(self._choose_stl)
+
+        self.fit_action = QAction("Fit to View", self)
+        self.fit_action.setObjectName("fitViewAction")
+        self.fit_action.setEnabled(False)
+        self.fit_action.triggered.connect(self.vtk_view.fit_to_view)
+
+        exit_action = QAction("Exit", self)
+        exit_action.setShortcut(QKeySequence.StandardKey.Quit)
+        exit_action.triggered.connect(self.close)
+
+        file_menu = self.menuBar().addMenu("File")
+        file_menu.addAction(self.open_action)
+        file_menu.addSeparator()
+        file_menu.addAction(exit_action)
+
+        view_menu = self.menuBar().addMenu("View")
+        view_menu.addAction(self.fit_action)
+
+        toolbar = QToolBar("Main", self)
+        toolbar.setObjectName("mainToolBar")
+        toolbar.setMovable(False)
+        toolbar.addAction(self.open_action)
+        toolbar.addAction(self.fit_action)
+        self.addToolBar(toolbar)
+
+        self.import_panel.browse_requested.connect(self._choose_stl)
+        self.import_panel.import_requested.connect(self.load_stl)
+        self.openings_panel.detect_requested.connect(self.detect_openings)
+        self.openings_panel.cap_all_requested.connect(self.cap_openings)
+
+    def _connect_session(self) -> None:
+        self.session.source_changed.connect(self.import_panel.set_source_path)
+        self.session.surface_changed.connect(self.vtk_view.set_surface)
+        self.session.surface_changed.connect(lambda _surface: self.fit_action.setEnabled(True))
+        self.session.surface_changed.connect(self.openings_panel.set_surface_available)
+        self.session.surface_changed.connect(self.boundary_panel.set_surface)
+        self.session.summary_changed.connect(self.import_panel.set_summary)
+        self.session.validation_changed.connect(self.validation_panel.set_report)
+        self.session.openings_changed.connect(self.openings_panel.set_openings)
+        self.session.openings_changed.connect(self.vtk_view.set_openings)
+        self.session.boundaries_changed.connect(self.boundary_panel.set_surface)
+        self.session.boundaries_changed.connect(self.vtk_view.update_boundary_metadata)
+        self.boundary_panel.selection_changed.connect(
+            self.vtk_view.set_selected_boundary
+        )
+        self.boundary_panel.update_requested.connect(self.update_boundary)
+        self.session.status_message.connect(self.statusBar().showMessage)
+
+    def _choose_stl(self) -> None:
+        path, _selected_filter = QFileDialog.getOpenFileName(
+            self,
+            "Open vessel surface",
+            "",
+            "STL files (*.stl);;All files (*)",
+        )
+        if path:
+            self.import_panel.set_source_path(path)
+            self.load_stl(path, self.import_panel.length_unit)
+
+    def load_stl(self, path: str, length_unit: str = "mm") -> bool:
+        """Load a surface and report errors without terminating the GUI."""
+
+        try:
+            self.session.load_stl(path, length_unit)
+        except Exception as error:  # GUI boundary: preserve the previous valid session
+            self.statusBar().showMessage("STL import failed")
+            QMessageBox.critical(self, "Could not open STL", str(error))
+            return False
+        return True
+
+    def detect_openings(self) -> bool:
+        """Detect opening loops and report processing errors in the GUI."""
+
+        try:
+            self.session.detect_openings()
+        except Exception as error:
+            self.statusBar().showMessage("Opening detection failed")
+            QMessageBox.critical(self, "Could not detect openings", str(error))
+            return False
+        return True
+
+    def cap_openings(self) -> bool:
+        """Create labeled caps for all detected openings."""
+
+        try:
+            self.session.cap_detected_openings()
+        except Exception as error:
+            self.statusBar().showMessage("Cap creation failed")
+            QMessageBox.critical(self, "Could not create caps", str(error))
+            return False
+        return True
+
+    def update_boundary(self, boundary_id: int, name: str, kind: str) -> bool:
+        """Apply boundary edits while keeping GUI errors recoverable."""
+
+        try:
+            self.session.update_boundary(boundary_id, name, kind)
+        except Exception as error:
+            self.statusBar().showMessage("Boundary update failed")
+            QMessageBox.critical(self, "Could not update boundary", str(error))
+            return False
+        return True

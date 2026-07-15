@@ -1,0 +1,214 @@
+"""VTK render widget for labeled vascular surfaces."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import QTimer, Qt
+from PySide6.QtWidgets import QVBoxLayout, QWidget
+from vtkmodules.qt.QVTKRenderWindowInteractor import QVTKRenderWindowInteractor
+from vtkmodules.vtkCommonCore import vtkUnsignedCharArray
+from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkPolyData
+from vtkmodules.vtkRenderingCore import vtkActor, vtkPolyDataMapper, vtkRenderer
+
+# Register the OpenGL backend and the standard mouse interaction style.
+import vtkmodules.vtkInteractionStyle  # noqa: F401
+import vtkmodules.vtkRenderingOpenGL2  # noqa: F401
+
+from femx_studio.model import SurfaceModel
+from femx_studio.processing import OpeningLoop
+
+
+_COLOR_ARRAY_NAME = "boundary_color"
+
+
+class _VisibleCursorQVTKRenderWindowInteractor(QVTKRenderWindowInteractor):
+    """Keep a visible cursor when VTK is embedded through XWayland."""
+
+    def HideCursor(self) -> None:  # noqa: N802
+        self.setCursor(Qt.CursorShape.ArrowCursor)
+
+    def ShowCursor(self) -> None:  # noqa: N802
+        super().ShowCursor()
+        if self.cursor().shape() is Qt.CursorShape.BlankCursor:
+            self.setCursor(Qt.CursorShape.ArrowCursor)
+
+    def enterEvent(self, event) -> None:  # noqa: N802, ANN001
+        super().enterEvent(event)
+        QTimer.singleShot(0, self.ShowCursor)
+
+
+class VtkSurfaceView(QWidget):
+    """Display a surface using the color assigned to each boundary."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("vtkSurfaceView")
+
+        self.vtk_widget = _VisibleCursorQVTKRenderWindowInteractor(self)
+        self.vtk_widget.setCursor(Qt.CursorShape.ArrowCursor)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.vtk_widget)
+
+        self.renderer = vtkRenderer()
+        self.renderer.SetBackground(0.10, 0.12, 0.15)
+        self.vtk_widget.GetRenderWindow().AddRenderer(self.renderer)
+
+        self.mapper = vtkPolyDataMapper()
+        self.mapper.SetScalarModeToUseCellFieldData()
+        self.mapper.SelectColorArray(_COLOR_ARRAY_NAME)
+        self.mapper.SetColorModeToDirectScalars()
+        self.mapper.ScalarVisibilityOn()
+
+        self.actor = vtkActor()
+        self.actor.SetMapper(self.mapper)
+        self.actor.GetProperty().SetInterpolationToFlat()
+        self.actor.SetVisibility(False)
+        self.renderer.AddActor(self.actor)
+
+        self.openings_mapper = vtkPolyDataMapper()
+        self.openings_actor = vtkActor()
+        self.openings_actor.SetMapper(self.openings_mapper)
+        self.openings_actor.GetProperty().SetColor(1.0, 0.75, 0.1)
+        self.openings_actor.GetProperty().SetLineWidth(4.0)
+        self.openings_actor.SetVisibility(False)
+        self.renderer.AddActor(self.openings_actor)
+
+        self.selection_mapper = vtkPolyDataMapper()
+        self.selection_actor = vtkActor()
+        self.selection_actor.SetMapper(self.selection_mapper)
+        self.selection_actor.GetProperty().SetColor(1.0, 0.9, 0.1)
+        self.selection_actor.GetProperty().SetRepresentationToWireframe()
+        self.selection_actor.GetProperty().SetLineWidth(3.0)
+        self.selection_actor.GetProperty().LightingOff()
+        self.selection_actor.SetVisibility(False)
+        self.renderer.AddActor(self.selection_actor)
+
+        self.surface: SurfaceModel | None = None
+        self.display_poly_data: vtkPolyData | None = None
+        self.openings: tuple[OpeningLoop, ...] = ()
+        self.openings_poly_data: vtkPolyData | None = None
+        self.selected_boundary_id: int | None = None
+        self.selection_poly_data: vtkPolyData | None = None
+        self.interactor = self.vtk_widget.GetRenderWindow().GetInteractor()
+        self._interactor_initialized = False
+
+    def set_surface(self, surface: SurfaceModel) -> None:
+        """Show a surface with direct RGB colors stored per triangle."""
+
+        self._set_colored_surface(surface)
+        self.actor.SetVisibility(True)
+        self.set_selected_boundary(None)
+        self.set_openings(())
+        self.fit_to_view()
+
+    def update_boundary_metadata(self, surface: SurfaceModel) -> None:
+        """Refresh boundary colors without resetting the camera."""
+
+        if self.surface is None or surface.poly_data is not self.surface.poly_data:
+            self.set_surface(surface)
+            return
+        selected_boundary_id = self.selected_boundary_id
+        self._set_colored_surface(surface)
+        self.set_selected_boundary(selected_boundary_id)
+
+    def _set_colored_surface(self, surface: SurfaceModel) -> None:
+        surface.validate()
+        boundary_ids = surface.boundary_ids()
+        colors = vtkUnsignedCharArray()
+        colors.SetName(_COLOR_ARRAY_NAME)
+        colors.SetNumberOfComponents(3)
+        colors.SetNumberOfTuples(surface.num_triangles)
+        for cell_id, boundary_id in enumerate(boundary_ids):
+            color = surface.boundaries[int(boundary_id)].color
+            colors.SetTuple3(cell_id, *(round(component * 255) for component in color))
+
+        display = vtkPolyData()
+        display.ShallowCopy(surface.poly_data)
+        display.GetCellData().AddArray(colors)
+        display.GetCellData().SetActiveScalars(_COLOR_ARRAY_NAME)
+
+        self.surface = surface
+        self.display_poly_data = display
+        self.mapper.SetInputData(display)
+
+    def set_selected_boundary(self, boundary_id: int | None) -> None:
+        """Highlight one boundary as a yellow wireframe overlay."""
+
+        self.selected_boundary_id = boundary_id
+        if (
+            self.surface is None
+            or boundary_id is None
+            or boundary_id not in self.surface.boundaries
+        ):
+            self.selection_poly_data = None
+            self.selection_actor.SetVisibility(False)
+            self._render_if_visible()
+            return
+
+        selected_triangles = self.surface.triangles()[
+            self.surface.boundary_ids() == boundary_id
+        ]
+        polygons = vtkCellArray()
+        for triangle in selected_triangles:
+            polygons.InsertNextCell(3, tuple(int(value) for value in triangle))
+
+        selection = vtkPolyData()
+        selection.SetPoints(self.surface.poly_data.GetPoints())
+        selection.SetPolys(polygons)
+        self.selection_poly_data = selection
+        self.selection_mapper.SetInputData(selection)
+        self.selection_actor.SetVisibility(True)
+        self._render_if_visible()
+
+    def set_openings(self, openings: tuple[OpeningLoop, ...]) -> None:
+        """Overlay detected opening loops without modifying the surface."""
+
+        self.openings = tuple(openings)
+        if self.surface is None or not self.openings:
+            self.openings_poly_data = None
+            self.openings_actor.SetVisibility(False)
+            self._render_if_visible()
+            return
+
+        lines = vtkCellArray()
+        for opening in self.openings:
+            closed_ids = (*opening.point_ids, opening.point_ids[0])
+            lines.InsertNextCell(len(closed_ids), closed_ids)
+
+        overlay = vtkPolyData()
+        overlay.SetPoints(self.surface.poly_data.GetPoints())
+        overlay.SetLines(lines)
+        self.openings_poly_data = overlay
+        self.openings_mapper.SetInputData(overlay)
+        self.openings_actor.SetVisibility(True)
+        self._render_if_visible()
+
+    def fit_to_view(self) -> None:
+        """Reset the camera so the current surface fills the view."""
+
+        if self.surface is None:
+            return
+        self.renderer.ResetCamera()
+        self.renderer.ResetCameraClippingRange()
+        self._render_if_visible()
+
+    def _render_if_visible(self) -> None:
+        """Avoid creating a native VTK window for hidden GUI test widgets."""
+
+        if self.isVisible():
+            self.vtk_widget.GetRenderWindow().Render()
+
+    def showEvent(self, event) -> None:  # noqa: N802, ANN001
+        super().showEvent(event)
+        if not self._interactor_initialized:
+            self.interactor.Initialize()
+            self._interactor_initialized = True
+        self.vtk_widget.setCursor(Qt.CursorShape.ArrowCursor)
+        QTimer.singleShot(
+            0, lambda: self.vtk_widget.setCursor(Qt.CursorShape.ArrowCursor)
+        )
+        self._render_if_visible()
+
+    def closeEvent(self, event) -> None:  # noqa: N802, ANN001
+        self.vtk_widget.Finalize()
+        super().closeEvent(event)
