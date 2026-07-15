@@ -334,7 +334,8 @@ QPushButton:disabled {
     border-color: #30343a;
 }
 
-QPushButton#planeCutToolButton {
+QPushButton#planeCutToolButton,
+QPushButton#importButton {
     min-height: 19px;
     max-height: 19px;
     padding: 0 7px;
@@ -346,12 +347,14 @@ QPushButton#planeCutToolButton {
     font-weight: 600;
 }
 
-QPushButton#planeCutToolButton:hover {
+QPushButton#planeCutToolButton:hover,
+QPushButton#importButton:hover {
     background-color: #2e3339;
     border-color: #59616b;
 }
 
-QPushButton#planeCutToolButton:disabled {
+QPushButton#planeCutToolButton:disabled,
+QPushButton#importButton:disabled {
     background-color: #22262b;
     color: #676e77;
     border-color: #30363d;
@@ -398,7 +401,6 @@ QPushButton#applyPlaneCutButton {
     font-weight: 600;
 }
 
-QPushButton#importButton,
 QPushButton#capAllOpeningsButton,
 QPushButton#applyBoundaryButton,
 QPushButton#generateMeshButton {
@@ -411,7 +413,6 @@ QPushButton#generateMeshButton {
     font-weight: 600;
 }
 
-QPushButton#importButton:hover,
 QPushButton#capAllOpeningsButton:hover,
 QPushButton#applyBoundaryButton:hover,
 QPushButton#generateMeshButton:hover {
@@ -422,7 +423,6 @@ QPushButton#generateMeshButton:hover {
     border-color: #9fdaf0;
 }
 
-QPushButton#importButton:pressed,
 QPushButton#capAllOpeningsButton:pressed,
 QPushButton#applyBoundaryButton:pressed,
 QPushButton#generateMeshButton:pressed {
@@ -432,7 +432,6 @@ QPushButton#generateMeshButton:pressed {
     );
 }
 
-QPushButton#importButton:disabled,
 QPushButton#capAllOpeningsButton:disabled,
 QPushButton#applyBoundaryButton:disabled,
 QPushButton#generateMeshButton:disabled {

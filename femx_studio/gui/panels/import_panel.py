@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -52,6 +53,11 @@ class ImportPanel(QWidget):
 
         self.import_button = QPushButton("Load")
         self.import_button.setObjectName("importButton")
+        self.import_button.setSizePolicy(
+            QSizePolicy.Policy.Maximum,
+            QSizePolicy.Policy.Fixed,
+        )
+        self.import_button.setMinimumWidth(82)
         self.import_button.setEnabled(False)
         self.import_button.clicked.connect(self._request_import)
         self.path_edit.textChanged.connect(
