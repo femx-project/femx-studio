@@ -26,7 +26,7 @@ import vtkmodules.vtkInteractionStyle  # noqa: F401
 import vtkmodules.vtkRenderingOpenGL2  # noqa: F401
 from vtkmodules.vtkInteractionStyle import vtkInteractorStyleTrackballCamera
 
-from femx_studio.model import SurfaceModel
+from femx_studio.model import BoundaryType, SurfaceModel
 from femx_studio.processing import OpeningLoop
 
 
@@ -82,6 +82,7 @@ class VtkSurfaceView(QWidget):
         self.actor = vtkActor()
         self.actor.SetMapper(self.mapper)
         self.actor.GetProperty().SetInterpolationToFlat()
+        self.actor.GetProperty().SetOpacity(1.0)
         self.actor.GetProperty().SetEdgeColor(0.05, 0.08, 0.13)
         self.actor.GetProperty().SetLineWidth(1.0)
         self.actor.GetProperty().EdgeVisibilityOff()
@@ -283,13 +284,14 @@ class VtkSurfaceView(QWidget):
         self._render_if_visible()
 
     def set_selected_boundary(self, boundary_id: int | None) -> None:
-        """Highlight every triangle edge in one boundary as a line overlay."""
+        """Highlight triangle edges without obscuring the full wall surface."""
 
         self.selected_boundary_id = boundary_id
         if (
             self.surface is None
             or boundary_id is None
             or boundary_id not in self.surface.boundaries
+            or self.surface.boundaries[boundary_id].kind is BoundaryType.WALL
         ):
             self.selection_poly_data = None
             self.selection_actor.SetVisibility(False)

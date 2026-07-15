@@ -226,6 +226,14 @@ def test_vtk_view_maps_boundary_metadata_to_cell_colors(qtbot) -> None:
         expected = np.asarray([round(value * 255) for value in boundary.color])
         assert np.all(colors[labels == boundary_id] == expected)
 
+    view.set_selected_boundary(1)
+    assert view.selection_actor.GetVisibility()
+    view.set_selected_boundary(0)
+    assert view.selected_boundary_id == 0
+    assert view.selection_poly_data is None
+    assert not view.selection_actor.GetVisibility()
+    assert view.actor.GetProperty().GetOpacity() == pytest.approx(1.0)
+
     view.vtk_widget.HideCursor()
     assert view.vtk_widget.cursor().shape() is Qt.CursorShape.ArrowCursor
     view.vtk_widget.setCursor(Qt.CursorShape.BlankCursor)
