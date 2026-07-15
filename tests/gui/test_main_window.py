@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QCursor, QGuiApplication
-from PySide6.QtWidgets import QFileDialog, QToolButton
+from PySide6.QtWidgets import QApplication, QFileDialog, QToolButton
 from vtk import vtkCutter, vtkPLYWriter, vtkSTLWriter
 from vtkmodules.vtkCommonCore import reference
 from vtk.util.numpy_support import vtk_to_numpy
@@ -115,6 +115,10 @@ def test_main_window_uses_black_client_title_bar(qtbot) -> None:
     for position, expected_edges in resize_points.items():
         assert controller.edges_at(window.mapToGlobal(position)) == expected_edges
     assert not controller.edges_at(window.mapToGlobal(window.rect().center()))
+    qtbot.mouseMove(window, QPoint(1, window.height() // 2))
+    assert QApplication.overrideCursor() is None
+    qtbot.mouseMove(window.vtk_view.vtk_widget, window.vtk_view.rect().center())
+    assert QApplication.overrideCursor() is None
 
     original_geometry = window.geometry()
     controller._manual_resize_edges = Qt.Edge.RightEdge | Qt.Edge.BottomEdge

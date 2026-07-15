@@ -157,7 +157,6 @@ class FramelessWindowController(QObject):
         self._manual_resize_edges = Qt.Edges()
         self._resize_origin = QPoint()
         self._resize_geometry = QRect()
-        self._override_cursor_active = False
 
         window.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
         window.setMouseTracking(True)
@@ -192,40 +191,6 @@ class FramelessWindowController(QObject):
         elif position.y() >= self.window.height() - _RESIZE_MARGIN - 1:
             edges |= Qt.Edge.BottomEdge
         return edges
-
-    def _set_resize_cursor(self, edges: Qt.Edges) -> None:
-        if not edges:
-            self._restore_cursor()
-            return
-        if edges in (
-            Qt.Edge.TopEdge | Qt.Edge.LeftEdge,
-            Qt.Edge.BottomEdge | Qt.Edge.RightEdge,
-        ):
-            shape = Qt.CursorShape.SizeFDiagCursor
-        elif edges in (
-            Qt.Edge.TopEdge | Qt.Edge.RightEdge,
-            Qt.Edge.BottomEdge | Qt.Edge.LeftEdge,
-        ):
-            shape = Qt.CursorShape.SizeBDiagCursor
-        elif edges & (Qt.Edge.LeftEdge | Qt.Edge.RightEdge):
-            shape = Qt.CursorShape.SizeHorCursor
-        else:
-            shape = Qt.CursorShape.SizeVerCursor
-
-        application = QApplication.instance()
-        if application is None:
-            return
-        if self._override_cursor_active:
-            application.changeOverrideCursor(shape)
-        else:
-            application.setOverrideCursor(shape)
-            self._override_cursor_active = True
-
-    def _restore_cursor(self) -> None:
-        application = QApplication.instance()
-        if application is not None and self._override_cursor_active:
-            application.restoreOverrideCursor()
-        self._override_cursor_active = False
 
     def _begin_resize(self, edges: Qt.Edges, global_position: QPoint) -> bool:
         handle = self.window.windowHandle()
@@ -275,7 +240,6 @@ class FramelessWindowController(QObject):
             if self._manual_resize_edges:
                 self._resize_manually(event.globalPosition().toPoint())
                 return True
-            self._set_resize_cursor(self.edges_at(event.globalPosition().toPoint()))
         elif event.type() == QEvent.Type.MouseButtonPress and isinstance(
             event,
             QMouseEvent,
@@ -289,12 +253,7 @@ class FramelessWindowController(QObject):
                 self._manual_resize_edges = Qt.Edges()
                 self.window.releaseMouse()
                 return True
-        elif event.type() == QEvent.Type.Leave and watched is self.window:
-            self._restore_cursor()
         return False
-
-    def __del__(self) -> None:
-        self._restore_cursor()
 
 
 def install_dialog_window_frame(
