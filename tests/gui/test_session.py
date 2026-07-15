@@ -27,7 +27,7 @@ def _write_open_stl(path: Path) -> None:
     assert writer.Write() == 1
 
 
-def test_load_stl_publishes_complete_session_state(qtbot, tmp_path: Path) -> None:
+def test_load_stl_publishes_complete_session_state(tmp_path: Path) -> None:
     path = tmp_path / "vessel.stl"
     _write_stl(path)
     session = StudioSession()
@@ -49,7 +49,7 @@ def test_load_stl_publishes_complete_session_state(qtbot, tmp_path: Path) -> Non
     assert validation_spy.count() == 1
 
 
-def test_load_surface_dispatches_ply(qtbot, tmp_path: Path) -> None:
+def test_load_surface_dispatches_ply(tmp_path: Path) -> None:
     path = tmp_path / "vessel.ply"
     writer = vtkPLYWriter()
     writer.SetFileName(str(path))
@@ -74,7 +74,7 @@ def test_load_surface_rejects_unsupported_extension(tmp_path: Path) -> None:
         session.load_surface(tmp_path / "vessel.obj")
 
 
-def test_mesh_generation_requires_a_valid_surface(qtbot, tmp_path: Path) -> None:
+def test_mesh_generation_requires_a_valid_surface(tmp_path: Path) -> None:
     session = StudioSession()
 
     with pytest.raises(RuntimeError, match="load a surface"):
@@ -88,7 +88,7 @@ def test_mesh_generation_requires_a_valid_surface(qtbot, tmp_path: Path) -> None
         session.generate_volume_mesh(tmp_path / "vessel.msh")
 
 
-def test_remeshes_surface_and_restores_it_with_undo(qtbot, tmp_path: Path) -> None:
+def test_remeshes_surface_and_restores_it_with_undo(tmp_path: Path) -> None:
     session = StudioSession()
     with pytest.raises(RuntimeError, match="load a surface"):
         session.remesh_surface(0.35)
@@ -120,7 +120,6 @@ def test_remeshes_surface_and_restores_it_with_undo(qtbot, tmp_path: Path) -> No
 
 
 def test_detects_and_caps_openings_as_one_session_transition(
-    qtbot,
     tmp_path: Path,
 ) -> None:
     path = tmp_path / "open-vessel.stl"
@@ -166,7 +165,7 @@ def test_detects_and_caps_openings_as_one_session_transition(
     assert session.surface.boundaries[2].name == "boundary_2"
 
 
-def test_applies_caps_and_undoes_plane_cut(qtbot, tmp_path: Path) -> None:
+def test_applies_caps_and_undoes_plane_cut(tmp_path: Path) -> None:
     path = tmp_path / "vessel.stl"
     _write_stl(path)
     session = StudioSession()
@@ -203,7 +202,6 @@ def test_applies_caps_and_undoes_plane_cut(qtbot, tmp_path: Path) -> None:
 
 
 def test_preserves_original_opening_source_across_plane_cut(
-    qtbot,
     tmp_path: Path,
 ) -> None:
     path = tmp_path / "open-vessel.stl"

@@ -15,7 +15,6 @@ class EdgeTopology:
     """Unique surface edges and their triangle incidence."""
 
     edges: np.ndarray
-    incidence_counts: np.ndarray
     boundary_edges: np.ndarray
     directed_boundary_edges: np.ndarray
     non_manifold_edges: np.ndarray
@@ -105,7 +104,6 @@ def build_edge_topology(surface: SurfaceModel) -> EdgeTopology:
 
     return EdgeTopology(
         edges=edges,
-        incidence_counts=counts,
         boundary_edges=edges[boundary_mask],
         directed_boundary_edges=directed_edges[first_indices[boundary_mask]],
         non_manifold_edges=edges[non_manifold_mask],

@@ -23,7 +23,7 @@ from vtkmodules.vtkRenderingCore import vtkActor, vtkPolyDataMapper, vtkRenderer
 
 # Register the OpenGL backend and the standard mouse interaction style.
 import vtkmodules.vtkInteractionStyle  # noqa: F401
-import vtkmodules.vtkRenderingOpenGL2  # noqa: F401
+import vtkmodules.vtkRenderingOpenGL2  # noqa: F401  # register OpenGL backend
 from vtkmodules.vtkInteractionStyle import vtkInteractorStyleTrackballCamera
 
 from femx_studio.model import BoundaryType, SurfaceModel
