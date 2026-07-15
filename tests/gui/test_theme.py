@@ -17,6 +17,8 @@ def test_dark_theme_sets_fusion_palette_and_widget_styles(qapp) -> None:
         assert palette.color(QPalette.ColorRole.Highlight).name() == "#536bd6"
         assert "stop: 0 #43cfff" in qapp.styleSheet()
         assert "stop: 1 #9467ff" in qapp.styleSheet()
+        assert "QWidget#windowTitleBar" in qapp.styleSheet()
+        assert "QPushButton#windowCloseButton:hover" in qapp.styleSheet()
         assert qapp.styleSheet() == DARK_STYLE_SHEET
     finally:
         qapp.setPalette(previous_palette)

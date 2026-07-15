@@ -75,6 +75,28 @@ def test_main_window_loads_ply(qtbot, tmp_path: Path) -> None:
     assert window.validation_panel.status_value.text() == "Ready for volume meshing"
 
 
+def test_main_window_uses_black_client_title_bar(qtbot) -> None:
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window.show()
+
+    assert window.windowFlags() & Qt.WindowType.FramelessWindowHint
+    assert window.window_title_bar.objectName() == "windowTitleBar"
+    assert window.window_title_bar.title_label.text() == window.windowTitle()
+    assert window.window_title_bar.close_button.objectName() == "windowCloseButton"
+    assert [action.text() for action in window.app_menu_bar.actions()] == [
+        "File",
+        "View",
+    ]
+
+    window.window_title_bar.toggle_maximized()
+    assert window.isMaximized()
+    assert window.window_title_bar.maximize_button.text() == "❐"
+    window.window_title_bar.toggle_maximized()
+    assert not window.isMaximized()
+    assert window.window_title_bar.maximize_button.text() == "□"
+
+
 def test_file_dialog_uses_bright_custom_navigation_icons(qtbot) -> None:
     dialog = QFileDialog()
     qtbot.addWidget(dialog)

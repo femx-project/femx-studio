@@ -19,6 +19,21 @@ QMainWindow#mainWindow {
     border: 1px solid #000000;
 }
 
+QWidget#windowChrome,
+QWidget#windowTitleBar {
+    background-color: #000000;
+}
+
+QWidget#windowTitleBar {
+    border-bottom: 1px solid #1c2027;
+}
+
+QLabel#windowTitleLabel {
+    color: #f2f4f7;
+    background-color: transparent;
+    font-weight: 600;
+}
+
 QSplitter#mainSplitter {
     border: 1px solid #000000;
 }
@@ -349,6 +364,41 @@ QToolTip {
     color: #ffffff;
     border: 1px solid #555d68;
     padding: 4px;
+}
+
+QPushButton#windowMinimizeButton,
+QPushButton#windowMaximizeButton,
+QPushButton#windowCloseButton {
+    min-width: 44px;
+    max-width: 44px;
+    min-height: 34px;
+    max-height: 34px;
+    padding: 0;
+    background-color: #000000;
+    color: #e9edf3;
+    border: 0;
+    border-radius: 0;
+    font-size: 16px;
+}
+
+QPushButton#windowMinimizeButton:hover,
+QPushButton#windowMaximizeButton:hover {
+    background-color: #242935;
+    color: #78ddff;
+}
+
+QPushButton#windowCloseButton:hover {
+    background-color: #c42b3b;
+    color: #ffffff;
+}
+
+QPushButton#windowMinimizeButton:pressed,
+QPushButton#windowMaximizeButton:pressed {
+    background-color: #343b4a;
+}
+
+QPushButton#windowCloseButton:pressed {
+    background-color: #8f1f2c;
 }
 """.strip()
 
