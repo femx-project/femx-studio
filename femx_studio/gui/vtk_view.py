@@ -67,8 +67,8 @@ class VtkSurfaceView(QWidget):
         layout.addWidget(self.vtk_widget)
 
         self.renderer = vtkRenderer()
-        self.renderer.SetBackground(0.045, 0.052, 0.063)
-        self.renderer.SetBackground2(0.12, 0.135, 0.16)
+        self.renderer.SetBackground(0.17, 0.18, 0.20)
+        self.renderer.SetBackground2(0.29, 0.31, 0.34)
         self.renderer.GradientBackgroundOn()
         self.vtk_widget.GetRenderWindow().AddRenderer(self.renderer)
 
@@ -87,7 +87,7 @@ class VtkSurfaceView(QWidget):
         self.openings_mapper = vtkPolyDataMapper()
         self.openings_actor = vtkActor()
         self.openings_actor.SetMapper(self.openings_mapper)
-        self.openings_actor.GetProperty().SetColor(1.0, 0.75, 0.1)
+        self.openings_actor.GetProperty().SetColor(0.62, 0.90, 0.25)
         self.openings_actor.GetProperty().SetLineWidth(4.0)
         self.openings_actor.SetVisibility(False)
         self.renderer.AddActor(self.openings_actor)
@@ -95,7 +95,7 @@ class VtkSurfaceView(QWidget):
         self.selection_mapper = vtkPolyDataMapper()
         self.selection_actor = vtkActor()
         self.selection_actor.SetMapper(self.selection_mapper)
-        self.selection_actor.GetProperty().SetColor(1.0, 0.9, 0.1)
+        self.selection_actor.GetProperty().SetColor(0.75, 1.0, 0.32)
         self.selection_actor.GetProperty().SetRepresentationToWireframe()
         self.selection_actor.GetProperty().SetLineWidth(3.0)
         self.selection_actor.GetProperty().LightingOff()

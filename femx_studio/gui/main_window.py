@@ -47,6 +47,15 @@ class MainWindow(QMainWindow):
         self.boundary_panel = BoundaryPanel()
         self.meshing_panel = MeshingPanel()
         self.vtk_view = VtkSurfaceView()
+        for panel in (
+            self.import_panel,
+            self.validation_panel,
+            self.cut_panel,
+            self.openings_panel,
+            self.boundary_panel,
+            self.meshing_panel,
+        ):
+            panel.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
 
         self._build_central_widget()
         self._build_actions()
@@ -72,6 +81,7 @@ class MainWindow(QMainWindow):
 
     def _build_central_widget(self) -> None:
         tools = QWidget()
+        tools.setObjectName("workflowTools")
         tools.setMinimumWidth(300)
         tools.setMaximumWidth(440)
         tools_layout = QVBoxLayout(tools)
@@ -84,6 +94,7 @@ class MainWindow(QMainWindow):
         tools_layout.addStretch(1)
 
         scroll_area = QScrollArea()
+        scroll_area.setObjectName("workflowScrollArea")
         scroll_area.setWidgetResizable(True)
         scroll_area.setFrameShape(QScrollArea.Shape.NoFrame)
         scroll_area.setWidget(tools)

@@ -31,6 +31,7 @@ def test_main_window_loads_stl_and_updates_workflow_panels(
     window = MainWindow()
     qtbot.addWidget(window)
 
+    assert window.import_panel.testAttribute(Qt.WidgetAttribute.WA_StyledBackground)
     pointer_screen = QGuiApplication.screenAt(QCursor.pos())
     available = (pointer_screen or window.screen()).availableGeometry()
     assert window.width() <= available.width()
@@ -77,8 +78,8 @@ def test_vtk_view_maps_boundary_metadata_to_cell_colors(qtbot) -> None:
     qtbot.addWidget(view)
 
     assert view.renderer.GetGradientBackground()
-    assert view.renderer.GetBackground() == pytest.approx((0.045, 0.052, 0.063))
-    assert view.renderer.GetBackground2() == pytest.approx((0.12, 0.135, 0.16))
+    assert view.renderer.GetBackground() == pytest.approx((0.17, 0.18, 0.20))
+    assert view.renderer.GetBackground2() == pytest.approx((0.29, 0.31, 0.34))
     assert view.interactor.GetInteractorStyle().GetClassName() == (
         "vtkInteractorStyleTrackballCamera"
     )

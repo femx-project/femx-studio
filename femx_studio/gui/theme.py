@@ -8,14 +8,19 @@ from PySide6.QtWidgets import QApplication
 
 DARK_STYLE_SHEET = """
 QWidget {
-    background-color: #17191d;
+    background-color: #16191d;
     color: #e8eaed;
-    selection-background-color: #3478c9;
+    selection-background-color: #6f9f30;
     selection-color: #ffffff;
 }
 
 QMainWindow#mainWindow {
-    background-color: #111316;
+    background-color: #0e1012;
+}
+
+QWidget#workflowTools,
+QScrollArea#workflowScrollArea {
+    background-color: #101214;
 }
 
 QWidget#importPanel,
@@ -24,8 +29,8 @@ QWidget#cutPanel,
 QWidget#openingsPanel,
 QWidget#boundaryPanel,
 QWidget#meshingPanel {
-    background-color: #202328;
-    border: 1px solid #30353d;
+    background-color: #22262b;
+    border: 1px solid #3b4149;
     border-radius: 7px;
 }
 
@@ -52,9 +57,9 @@ QComboBox,
 QDoubleSpinBox {
     min-height: 24px;
     padding: 2px 7px;
-    background-color: #111317;
+    background-color: #14171b;
     color: #f1f3f5;
-    border: 1px solid #3a4049;
+    border: 1px solid #444a53;
     border-radius: 4px;
 }
 
@@ -67,7 +72,7 @@ QDoubleSpinBox:hover {
 QLineEdit:focus,
 QComboBox:focus,
 QDoubleSpinBox:focus {
-    border: 1px solid #4c93e6;
+    border: 1px solid #9bdc45;
 }
 
 QLineEdit:disabled,
@@ -86,10 +91,10 @@ QDoubleSpinBox::down-button {
 }
 
 QComboBox QAbstractItemView {
-    background-color: #202328;
+    background-color: #22262b;
     color: #f1f3f5;
     border: 1px solid #414852;
-    selection-background-color: #3478c9;
+    selection-background-color: #6f9f30;
 }
 
 QPushButton {
@@ -121,9 +126,9 @@ QPushButton#applyPlaneCutButton,
 QPushButton#capAllOpeningsButton,
 QPushButton#applyBoundaryButton,
 QPushButton#generateMeshButton {
-    background-color: #2867ad;
-    color: #ffffff;
-    border-color: #397fc9;
+    background-color: #7fb63b;
+    color: #11150d;
+    border-color: #9bdc45;
     font-weight: 600;
 }
 
@@ -132,8 +137,8 @@ QPushButton#applyPlaneCutButton:hover,
 QPushButton#capAllOpeningsButton:hover,
 QPushButton#applyBoundaryButton:hover,
 QPushButton#generateMeshButton:hover {
-    background-color: #3478c9;
-    border-color: #58a1ef;
+    background-color: #93cf43;
+    border-color: #b5ed72;
 }
 
 QPushButton#importButton:pressed,
@@ -141,7 +146,7 @@ QPushButton#applyPlaneCutButton:pressed,
 QPushButton#capAllOpeningsButton:pressed,
 QPushButton#applyBoundaryButton:pressed,
 QPushButton#generateMeshButton:pressed {
-    background-color: #22578f;
+    background-color: #648f2f;
 }
 
 QPushButton#importButton:disabled,
@@ -149,9 +154,9 @@ QPushButton#applyPlaneCutButton:disabled,
 QPushButton#capAllOpeningsButton:disabled,
 QPushButton#applyBoundaryButton:disabled,
 QPushButton#generateMeshButton:disabled {
-    background-color: #24364a;
-    color: #718094;
-    border-color: #2d435a;
+    background-color: #2b3425;
+    color: #6e7668;
+    border-color: #39462e;
 }
 
 QTableWidget {
@@ -169,7 +174,7 @@ QTableWidget::item {
 }
 
 QTableWidget::item:selected {
-    background-color: #2f6fae;
+    background-color: #557d2c;
     color: #ffffff;
 }
 
@@ -211,8 +216,8 @@ QMenu::item {
 }
 
 QMenu::item:selected {
-    background-color: #3478c9;
-    color: #ffffff;
+    background-color: #7fb63b;
+    color: #11150d;
 }
 
 QMenu::separator {
@@ -263,19 +268,19 @@ QSplitter::handle {
 }
 
 QSplitter::handle:hover {
-    background-color: #3478c9;
+    background-color: #9bdc45;
 }
 
 QScrollBar:vertical {
     width: 11px;
     margin: 0;
-    background: #17191d;
+    background: #16191d;
 }
 
 QScrollBar:horizontal {
     height: 11px;
     margin: 0;
-    background: #17191d;
+    background: #16191d;
 }
 
 QScrollBar::handle {
@@ -313,9 +318,9 @@ def apply_dark_theme(application: QApplication) -> None:
     application.setStyle("Fusion")
     palette = QPalette()
     colors = {
-        QPalette.ColorRole.Window: "#17191d",
+        QPalette.ColorRole.Window: "#16191d",
         QPalette.ColorRole.WindowText: "#e8eaed",
-        QPalette.ColorRole.Base: "#111317",
+        QPalette.ColorRole.Base: "#14171b",
         QPalette.ColorRole.AlternateBase: "#1a1d22",
         QPalette.ColorRole.ToolTipBase: "#2a2e34",
         QPalette.ColorRole.ToolTipText: "#ffffff",
@@ -323,8 +328,8 @@ def apply_dark_theme(application: QApplication) -> None:
         QPalette.ColorRole.Button: "#2b2f36",
         QPalette.ColorRole.ButtonText: "#eef0f3",
         QPalette.ColorRole.BrightText: "#ffffff",
-        QPalette.ColorRole.Link: "#58a1ef",
-        QPalette.ColorRole.Highlight: "#3478c9",
+        QPalette.ColorRole.Link: "#a8e85a",
+        QPalette.ColorRole.Highlight: "#6f9f30",
         QPalette.ColorRole.HighlightedText: "#ffffff",
         QPalette.ColorRole.PlaceholderText: "#737a84",
     }
