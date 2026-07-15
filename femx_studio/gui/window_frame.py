@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QRectF, Qt
-from PySide6.QtGui import QCursor, QMouseEvent, QPainterPath, QRegion
+from PySide6.QtGui import QMouseEvent, QPainterPath, QRegion
 from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
@@ -157,7 +157,7 @@ class FramelessWindowController(QObject):
         self._manual_resize_edges = Qt.Edges()
         self._resize_origin = QPoint()
         self._resize_geometry = QRect()
-        self._override_cursor_active = False
+        self._cursor_widget: QWidget | None = None
 
         window.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
         window.setMouseTracking(True)
@@ -193,7 +193,11 @@ class FramelessWindowController(QObject):
             edges |= Qt.Edge.BottomEdge
         return edges
 
-    def _set_resize_cursor(self, edges: Qt.Edges) -> None:
+    def _set_resize_cursor(
+        self,
+        edges: Qt.Edges,
+        widget: QWidget | None = None,
+    ) -> None:
         if not edges:
             self._restore_cursor()
             return
@@ -212,20 +216,22 @@ class FramelessWindowController(QObject):
         else:
             shape = Qt.CursorShape.SizeVerCursor
 
-        application = QApplication.instance()
-        if application is None:
-            return
-        if self._override_cursor_active:
-            application.changeOverrideCursor(shape)
-        else:
-            application.setOverrideCursor(shape)
-            self._override_cursor_active = True
+        cursor_widget = self.window if widget is None else widget
+        if (
+            self._cursor_widget is not None
+            and self._cursor_widget is not cursor_widget
+        ):
+            self._cursor_widget.unsetCursor()
+        cursor_widget.setCursor(shape)
+        self._cursor_widget = cursor_widget
 
     def _restore_cursor(self) -> None:
-        application = QApplication.instance()
-        if application is not None and self._override_cursor_active:
-            application.restoreOverrideCursor()
-        self._override_cursor_active = False
+        if self._cursor_widget is not None:
+            try:
+                self._cursor_widget.unsetCursor()
+            except RuntimeError:
+                pass
+        self._cursor_widget = None
 
     def _begin_resize(self, edges: Qt.Edges, global_position: QPoint) -> bool:
         handle = self.window.windowHandle()
@@ -275,13 +281,10 @@ class FramelessWindowController(QObject):
             if self._manual_resize_edges:
                 self._resize_manually(event.globalPosition().toPoint())
                 return True
-            self._set_resize_cursor(self.edges_at(event.globalPosition().toPoint()))
-        elif event.type() in (QEvent.Type.Enter, QEvent.Type.HoverMove):
-            # Native children such as the VTK render window can consume the
-            # first mouse-move event at the frame. Refresh from the global
-            # pointer position as soon as any child is entered or hovered so
-            # the resize direction is still visible at every window edge.
-            self._set_resize_cursor(self.edges_at(QCursor.pos()))
+            self._set_resize_cursor(
+                self.edges_at(event.globalPosition().toPoint()),
+                watched,
+            )
         elif event.type() == QEvent.Type.MouseButtonPress and isinstance(
             event,
             QMouseEvent,
@@ -294,6 +297,7 @@ class FramelessWindowController(QObject):
             if self._manual_resize_edges:
                 self._manual_resize_edges = Qt.Edges()
                 self.window.releaseMouse()
+                self._restore_cursor()
                 return True
         elif event.type() == QEvent.Type.Leave and watched is self.window:
             self._restore_cursor()

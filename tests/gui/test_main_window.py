@@ -125,11 +125,23 @@ def test_main_window_uses_black_client_title_bar(qtbot) -> None:
     try:
         for edges, expected_shape in cursor_shapes.items():
             controller._set_resize_cursor(edges)
-            cursor = QGuiApplication.overrideCursor()
-            assert cursor is not None
-            assert cursor.shape() == expected_shape
+            assert window.cursor().shape() == expected_shape
     finally:
         controller._restore_cursor()
+    assert window.cursor().shape() == Qt.CursorShape.ArrowCursor
+    controller._set_resize_cursor(
+        Qt.Edge.RightEdge,
+        window.vtk_view.vtk_widget,
+    )
+    assert (
+        window.vtk_view.vtk_widget.cursor().shape()
+        == Qt.CursorShape.SizeHorCursor
+    )
+    controller._restore_cursor()
+    assert (
+        window.vtk_view.vtk_widget.cursor().shape()
+        == Qt.CursorShape.ArrowCursor
+    )
 
     original_geometry = window.geometry()
     controller._manual_resize_edges = Qt.Edge.RightEdge | Qt.Edge.BottomEdge
@@ -218,6 +230,9 @@ def test_vtk_view_maps_boundary_metadata_to_cell_colors(qtbot) -> None:
         assert np.all(colors[labels == boundary_id] == expected)
 
     view.vtk_widget.HideCursor()
+    assert view.vtk_widget.cursor().shape() is Qt.CursorShape.ArrowCursor
+    view.vtk_widget.setCursor(Qt.CursorShape.BlankCursor)
+    view.vtk_widget.ShowCursor()
     assert view.vtk_widget.cursor().shape() is Qt.CursorShape.ArrowCursor
 
 
