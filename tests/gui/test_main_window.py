@@ -6,7 +6,15 @@ import numpy as np
 import pytest
 from PySide6.QtCore import QPoint, QSize, Qt
 from PySide6.QtGui import QCursor, QGuiApplication, QKeySequence
-from PySide6.QtWidgets import QApplication, QFileDialog, QToolBar, QToolButton
+from PySide6.QtWidgets import (
+    QApplication,
+    QFileDialog,
+    QFileIconProvider,
+    QListView,
+    QToolBar,
+    QToolButton,
+    QTreeView,
+)
 from vtk import vtkCutter, vtkPLYWriter, vtkSTLWriter
 from vtkmodules.vtkCommonCore import reference
 from vtk.util.numpy_support import vtk_to_numpy
@@ -237,7 +245,7 @@ def test_main_window_uses_black_client_title_bar(qtbot) -> None:
     assert not window.mask().contains(QPoint(0, 0))
 
 
-def test_file_dialog_uses_bright_custom_navigation_icons(qtbot) -> None:
+def test_file_dialog_uses_compact_monochrome_tool_icons(qtbot) -> None:
     dialog = QFileDialog()
     qtbot.addWidget(dialog)
 
@@ -250,18 +258,44 @@ def test_file_dialog_uses_bright_custom_navigation_icons(qtbot) -> None:
     assert not dialog.mask().contains(QPoint(0, 0))
     assert dialog.mask().contains(dialog.rect().center())
     for button in dialog.findChildren(QToolButton):
-        assert button.iconSize() == QSize(12, 12)
-    for object_name in ("backButton", "forwardButton", "toParentButton"):
+        assert button.iconSize() == QSize(10, 10)
+    views = [
+        *dialog.findChildren(QListView),
+        *dialog.findChildren(QTreeView),
+    ]
+    assert views
+    assert all(view.iconSize() == QSize(14, 14) for view in views)
+    images = []
+    for object_name in (
+        "backButton",
+        "forwardButton",
+        "toParentButton",
+        "newFolderButton",
+        "listModeButton",
+        "detailModeButton",
+    ):
         button = dialog.findChild(QToolButton, object_name)
         assert button is not None
-        image = button.icon().pixmap(button.iconSize()).toImage()
-        colors = (
+        images.append(button.icon().pixmap(button.iconSize()).toImage())
+    provider = dialog.iconProvider()
+    for icon_type in (
+        QFileIconProvider.IconType.Computer,
+        QFileIconProvider.IconType.Folder,
+        QFileIconProvider.IconType.File,
+    ):
+        images.append(provider.icon(icon_type).pixmap(QSize(14, 14)).toImage())
+    for image in images:
+        colors = [
             image.pixelColor(x_coordinate, y_coordinate)
             for x_coordinate in range(image.width())
             for y_coordinate in range(image.height())
-        )
-        assert any(
-            color.alpha() > 0 and color.green() > 220 and color.blue() > 240
+            if image.pixelColor(x_coordinate, y_coordinate).alpha() > 0
+        ]
+        assert colors
+        assert all(
+            max(color.red(), color.green(), color.blue())
+            - min(color.red(), color.green(), color.blue())
+            <= 5
             for color in colors
         )
 
@@ -272,8 +306,8 @@ def test_vtk_view_maps_boundary_metadata_to_cell_colors(qtbot) -> None:
     qtbot.addWidget(view)
 
     assert view.renderer.GetGradientBackground()
-    assert view.renderer.GetBackground() == pytest.approx((0.17, 0.18, 0.20))
-    assert view.renderer.GetBackground2() == pytest.approx((0.29, 0.31, 0.34))
+    assert view.renderer.GetBackground() == pytest.approx((0.21, 0.22, 0.24))
+    assert view.renderer.GetBackground2() == pytest.approx((0.33, 0.35, 0.39))
     assert not view.actor.GetProperty().GetEdgeVisibility()
     assert view.actor.GetProperty().GetEdgeColor() == pytest.approx(
         (0.05, 0.08, 0.13)

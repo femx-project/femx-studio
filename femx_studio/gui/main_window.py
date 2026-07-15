@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QPointF, QSize, Qt
+from PySide6.QtCore import QEvent, QFileInfo, QPointF, QSize, Qt
 from PySide6.QtGui import (
     QAction,
     QColor,
@@ -21,8 +21,10 @@ from PySide6.QtWidgets import (
     QApplication,
     QDialog,
     QFileDialog,
+    QFileIconProvider,
     QHBoxLayout,
     QLabel,
+    QListView,
     QMainWindow,
     QMenuBar,
     QMessageBox,
@@ -33,6 +35,7 @@ from PySide6.QtWidgets import (
     QStackedWidget,
     QTabBar,
     QToolButton,
+    QTreeView,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -136,42 +139,140 @@ def _project_icon(kind: str) -> QIcon:
     return QIcon(pixmap)
 
 
-def _navigation_icon(direction: str) -> QIcon:
-    """Draw a bright navigation chevron that remains visible on dark dialogs."""
+def _file_dialog_icon(kind: str) -> QIcon:
+    """Draw one compact monochrome file-dialog tool icon."""
 
-    vertices = {
+    chevrons = {
         "back": ((15.0, 4.0), (7.0, 11.0), (15.0, 18.0)),
         "forward": ((7.0, 4.0), (15.0, 11.0), (7.0, 18.0)),
         "parent": ((4.0, 15.0), (11.0, 7.0), (18.0, 15.0)),
     }
-    points = QPolygonF([QPointF(x, y) for x, y in vertices[direction]])
     pixmap = QPixmap(22, 22)
     pixmap.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    for color, width in (
-        (QColor(65, 195, 255, 105), 5.0),
-        (QColor("#e8faff"), 2.2),
-    ):
-        pen = QPen(color, width)
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-        painter.setPen(pen)
+    pen = QPen(QColor("#cccccc"), 1.7)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    painter.setPen(pen)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    if kind in chevrons:
+        points = QPolygonF([QPointF(x, y) for x, y in chevrons[kind]])
         painter.drawPolyline(points)
+    elif kind in ("folder", "new_folder"):
+        outline = QPolygonF(
+            [
+                QPointF(3, 6),
+                QPointF(8, 6),
+                QPointF(9.5, 8),
+                QPointF(19, 8),
+                QPointF(19, 18),
+                QPointF(3, 18),
+                QPointF(3, 6),
+            ]
+        )
+        painter.drawPolyline(outline)
+        if kind == "new_folder":
+            painter.drawLine(QPointF(13, 13), QPointF(18, 13))
+            painter.drawLine(QPointF(15.5, 10.5), QPointF(15.5, 15.5))
+    elif kind == "file":
+        outline = QPolygonF(
+            [
+                QPointF(5, 3),
+                QPointF(14, 3),
+                QPointF(18, 7),
+                QPointF(18, 19),
+                QPointF(5, 19),
+                QPointF(5, 3),
+            ]
+        )
+        painter.drawPolyline(outline)
+        painter.drawLine(QPointF(14, 3), QPointF(14, 7))
+        painter.drawLine(QPointF(14, 7), QPointF(18, 7))
+    elif kind == "computer":
+        display = QPolygonF(
+            [
+                QPointF(3, 4),
+                QPointF(19, 4),
+                QPointF(19, 15),
+                QPointF(3, 15),
+                QPointF(3, 4),
+            ]
+        )
+        painter.drawPolyline(display)
+        painter.drawLine(QPointF(11, 15), QPointF(11, 18))
+        painter.drawLine(QPointF(7, 19), QPointF(15, 19))
+    elif kind == "list":
+        painter.setBrush(QColor("#cccccc"))
+        for y_coordinate in (6.0, 11.0, 16.0):
+            painter.drawEllipse(QPointF(4.5, y_coordinate), 0.8, 0.8)
+            painter.drawLine(
+                QPointF(8, y_coordinate),
+                QPointF(18, y_coordinate),
+            )
+    elif kind == "detail":
+        outline = QPolygonF(
+            [
+                QPointF(3, 4),
+                QPointF(19, 4),
+                QPointF(19, 18),
+                QPointF(3, 18),
+                QPointF(3, 4),
+            ]
+        )
+        painter.drawPolyline(outline)
+        painter.drawLine(QPointF(8, 4), QPointF(8, 18))
+        painter.drawLine(QPointF(3, 9), QPointF(19, 9))
+        painter.drawLine(QPointF(3, 14), QPointF(19, 14))
+    else:
+        painter.end()
+        raise ValueError(f"unknown file-dialog icon kind: {kind}")
     painter.end()
     return QIcon(pixmap)
 
 
+class _MonochromeFileIconProvider(QFileIconProvider):
+    """Supply neutral icons for file-dialog locations and entries."""
+
+    def icon(self,
+             icon_type_or_info
+        ) -> QIcon:
+        if isinstance(icon_type_or_info, QFileInfo):
+            kind = "folder" if icon_type_or_info.isDir() else "file"
+        elif icon_type_or_info in (
+            QFileIconProvider.IconType.Computer,
+            QFileIconProvider.IconType.Desktop,
+            QFileIconProvider.IconType.Network,
+            QFileIconProvider.IconType.Drive,
+        ):
+            kind = "computer"
+        elif icon_type_or_info == QFileIconProvider.IconType.Folder:
+            kind = "folder"
+        else:
+            kind = "file"
+        return _file_dialog_icon(kind)
+
+
 def _configure_file_dialog(dialog: QFileDialog) -> None:
-    """Use the styled Qt dialog and high-contrast navigation controls."""
+    """Use the styled Qt dialog and compact monochrome controls."""
 
     dialog.setOption(QFileDialog.Option.DontUseNativeDialog, True)
+    dialog._monochrome_icon_provider = _MonochromeFileIconProvider()
+    dialog.setIconProvider(dialog._monochrome_icon_provider)
     for button in dialog.findChildren(QToolButton):
-        button.setIconSize(QSize(12, 12))
+        button.setIconSize(QSize(10, 10))
+    for view in (
+        *dialog.findChildren(QListView),
+        *dialog.findChildren(QTreeView),
+    ):
+        view.setIconSize(QSize(14, 14))
     icons = {
-        "backButton": _navigation_icon("back"),
-        "forwardButton": _navigation_icon("forward"),
-        "toParentButton": _navigation_icon("parent"),
+        "backButton": _file_dialog_icon("back"),
+        "forwardButton": _file_dialog_icon("forward"),
+        "toParentButton": _file_dialog_icon("parent"),
+        "newFolderButton": _file_dialog_icon("new_folder"),
+        "listModeButton": _file_dialog_icon("list"),
+        "detailModeButton": _file_dialog_icon("detail"),
     }
     for object_name, icon in icons.items():
         button = dialog.findChild(QToolButton, object_name)

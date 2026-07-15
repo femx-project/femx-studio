@@ -72,8 +72,8 @@ class VtkSurfaceView(QWidget):
         layout.addWidget(self.vtk_widget)
 
         self.renderer = vtkRenderer()
-        self.renderer.SetBackground(0.17, 0.18, 0.20)
-        self.renderer.SetBackground2(0.29, 0.31, 0.34)
+        self.renderer.SetBackground(0.21, 0.22, 0.24)
+        self.renderer.SetBackground2(0.33, 0.35, 0.39)
         self.renderer.GradientBackgroundOn()
         self.vtk_widget.GetRenderWindow().AddRenderer(self.renderer)
 

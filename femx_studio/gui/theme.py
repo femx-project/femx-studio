@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QApplication
 
 DARK_STYLE_SHEET = """
 QWidget {
-    background-color: #16191d;
+    background-color: #20242a;
     color: #e8eaed;
     font-size: 11px;
     selection-background-color: #536bd6;
@@ -16,18 +16,18 @@ QWidget {
 }
 
 QMainWindow#mainWindow {
-    background-color: #000000;
-    border: 1px solid #000000;
+    background-color: #181b20;
+    border: 1px solid #101216;
     border-radius: 10px;
 }
 
 QWidget#windowChrome,
 QWidget#windowTitleBar {
-    background-color: #000000;
+    background-color: #181b20;
 }
 
 QWidget#windowTitleBar {
-    border-bottom: 1px solid #1c2027;
+    border-bottom: 1px solid #353b43;
 }
 
 QLabel#windowTitleLabel {
@@ -37,19 +37,19 @@ QLabel#windowTitleLabel {
 }
 
 QSplitter#mainSplitter {
-    background-color: #0f1114;
-    border: 1px solid #000000;
+    background-color: #1a1d22;
+    border: 1px solid #111318;
 }
 
 QWidget#workspace {
-    background-color: #0f1114;
+    background-color: #1a1d22;
 }
 
 QWidget#workspaceBar {
     min-height: 27px;
     max-height: 27px;
-    background-color: #111419;
-    border-bottom: 1px solid #303641;
+    background-color: #20242a;
+    border-bottom: 1px solid #3b424c;
 }
 
 QLabel#workspaceLabel {
@@ -76,7 +76,7 @@ QTabBar#workspaceTabs::tab {
 }
 
 QTabBar#workspaceTabs::tab:hover {
-    background-color: #202631;
+    background-color: #30363e;
     color: #eef8ff;
     border-color: #303a49;
 }
@@ -90,22 +90,22 @@ QTabBar#workspaceTabs::tab:selected {
 QWidget#projectPane {
     background: qlineargradient(
         x1: 0, y1: 0, x2: 1, y2: 0,
-        stop: 0 #0f1216, stop: 1 #171b20
+        stop: 0 #1d2126, stop: 1 #292e34
     );
-    border-right: 1px solid #3a4048;
+    border-right: 1px solid #4a525c;
 }
 
 QWidget#propertiesPane {
-    background-color: #111419;
-    border-left: 1px solid #343b44;
+    background-color: #22262c;
+    border-left: 1px solid #4a525c;
 }
 
 QWidget#propertiesHeading {
     background: qlineargradient(
         x1: 0, y1: 0, x2: 1, y2: 0,
-        stop: 0 #15191e, stop: 1 #101318
+        stop: 0 #292e34, stop: 1 #20242a
     );
-    border-bottom: 1px solid #353c45;
+    border-bottom: 1px solid #4b535d;
 }
 
 QLabel#projectPaneTitle,
@@ -123,9 +123,9 @@ QLabel#propertiesPageTitle {
 }
 
 QTreeWidget#projectTree {
-    background-color: #14181d;
+    background-color: #24292f;
     color: #cbd1d9;
-    border: 1px solid #3a414a;
+    border: 1px solid #4a525c;
     border-radius: 6px;
     outline: 0;
     padding: 3px 2px;
@@ -139,24 +139,24 @@ QTreeWidget#projectTree::item {
 }
 
 QTreeWidget#projectTree::item:hover {
-    background-color: #252a31;
+    background-color: #31373e;
     color: #edf7ff;
     border-color: #454c56;
 }
 
 QTreeWidget#projectTree::item:selected {
-    background-color: #343a42;
+    background-color: #414851;
     color: #ffffff;
     border-color: #717a86;
 }
 
 QTreeWidget#projectTree::branch:selected {
-    background-color: #343a42;
+    background-color: #414851;
 }
 
 QWidget#activityPanel {
-    background-color: #0e1115;
-    border-top: 1px solid #343b44;
+    background-color: #191d22;
+    border-top: 1px solid #424a54;
 }
 
 QWidget#activityHeading {
@@ -164,7 +164,7 @@ QWidget#activityHeading {
     max-height: 25px;
     background: qlineargradient(
         x1: 0, y1: 0, x2: 1, y2: 0,
-        stop: 0 #11151a, stop: 1 #0e1115
+        stop: 0 #24292f, stop: 1 #1b1f24
     );
 }
 
@@ -184,7 +184,7 @@ QLabel#activitySummary {
 
 QPlainTextEdit#activityLog {
     padding: 5px 8px;
-    background-color: #0d1014;
+    background-color: #181c21;
     color: #b7c1cc;
     border: 0;
     border-top: 1px solid #242a33;
@@ -195,7 +195,7 @@ QPlainTextEdit#activityLog {
 QStackedWidget#propertiesStack,
 QWidget#propertyPage,
 QScrollArea#propertiesScrollArea {
-    background-color: #111419;
+    background-color: #22262c;
 }
 
 QWidget#importPanel,
@@ -208,9 +208,9 @@ QWidget#remeshPanel,
 QWidget#meshingPanel {
     background: qlineargradient(
         x1: 0, y1: 0, x2: 0, y2: 1,
-        stop: 0 #24292f, stop: 1 #1d2126
+        stop: 0 #31363d, stop: 1 #292e34
     );
-    border: 1px solid #3a424c;
+    border: 1px solid #4a535e;
     border-radius: 6px;
 }
 
@@ -248,7 +248,7 @@ QComboBox,
 QDoubleSpinBox {
     min-height: 21px;
     padding: 1px 6px;
-    background-color: #15191e;
+    background-color: #20252b;
     color: #f1f3f5;
     border: 1px solid #3f4751;
     border-radius: 4px;
@@ -269,7 +269,7 @@ QDoubleSpinBox:focus {
 QLineEdit:disabled,
 QComboBox:disabled,
 QDoubleSpinBox:disabled {
-    background-color: #1b1e23;
+    background-color: #24282e;
     color: #707782;
     border-color: #2b3037;
 }
@@ -277,12 +277,12 @@ QDoubleSpinBox:disabled {
 QComboBox::drop-down,
 QDoubleSpinBox::up-button,
 QDoubleSpinBox::down-button {
-    background-color: #292d34;
+    background-color: #343941;
     border: 0;
 }
 
 QComboBox QAbstractItemView {
-    background-color: #1c2025;
+    background-color: #282d33;
     color: #f1f3f5;
     border: 1px solid #414852;
     selection-background-color: #3b424c;
@@ -296,7 +296,7 @@ QCheckBox {
 QCheckBox::indicator {
     width: 13px;
     height: 13px;
-    background-color: #15191e;
+    background-color: #20252b;
     border: 1px solid #555d68;
     border-radius: 3px;
 }
@@ -444,8 +444,8 @@ QPushButton#generateMeshButton:disabled {
 }
 
 QTableWidget {
-    background-color: #15171b;
-    alternate-background-color: #1a1d22;
+    background-color: #1f2328;
+    alternate-background-color: #252a30;
     color: #e5e8ec;
     gridline-color: #2d3239;
     border: 1px solid #343a43;
@@ -464,7 +464,7 @@ QTableWidget::item:selected {
 
 QHeaderView::section,
 QTableCornerButton::section {
-    background-color: #292d33;
+    background-color: #343940;
     color: #cfd3da;
     padding: 3px;
     border: 0;
@@ -474,7 +474,7 @@ QTableCornerButton::section {
 }
 
 QMenuBar {
-    background-color: #181a1e;
+    background-color: #202329;
     color: #e4e7eb;
     border-bottom: 1px solid #2c3036;
 }
@@ -514,7 +514,7 @@ QMenu::separator {
 QToolBar {
     spacing: 3px;
     padding: 2px;
-    background-color: #1d2025;
+    background-color: #24282e;
     border: 0;
     border-bottom: 1px solid #30343b;
 }
@@ -543,45 +543,45 @@ QToolButton:disabled {
 }
 
 QStatusBar {
-    background-color: #15171a;
+    background-color: #1d2126;
     color: #aeb4bd;
     border-top: 1px solid #2d3137;
 }
 
 QScrollArea {
-    background-color: #17191d;
+    background-color: #20242a;
     border: 0;
 }
 
 QFileDialog {
-    background-color: #0d0f12;
-    border: 1px solid #000000;
+    background-color: #181b20;
+    border: 1px solid #101216;
     border-radius: 10px;
 }
 
 QFileDialog QToolButton {
-    min-width: 20px;
-    max-width: 20px;
-    min-height: 20px;
-    max-height: 20px;
+    min-width: 18px;
+    max-width: 18px;
+    min-height: 18px;
+    max-height: 18px;
     padding: 0;
-    background-color: #282d35;
-    border: 1px solid #424a56;
-    border-radius: 3px;
+    background-color: #292d33;
+    border: 1px solid #454b53;
+    border-radius: 2px;
 }
 
 QFileDialog QToolButton:hover {
-    background-color: #333a47;
-    border-color: #67d9ff;
+    background-color: #383d44;
+    border-color: #707780;
 }
 
 QFileDialog QToolButton:pressed {
-    background-color: #202633;
-    border-color: #9a7cff;
+    background-color: #22262b;
+    border-color: #818892;
 }
 
 QSplitter#mainSplitter::handle {
-    background-color: #0f1114;
+    background-color: #1a1d22;
     width: 3px;
     margin: 0;
 }
@@ -593,13 +593,13 @@ QSplitter#mainSplitter::handle:hover {
 QScrollBar:vertical {
     width: 9px;
     margin: 0;
-    background: #16191d;
+    background: #20242a;
 }
 
 QScrollBar:horizontal {
     height: 9px;
     margin: 0;
-    background: #16191d;
+    background: #20242a;
 }
 
 QScrollBar::handle {
@@ -637,7 +637,7 @@ QPushButton#windowCloseButton {
     min-height: 34px;
     max-height: 34px;
     padding: 0;
-    background-color: #000000;
+    background-color: #181b20;
     color: #e9edf3;
     border: 0;
     border-radius: 0;
@@ -672,14 +672,14 @@ def apply_dark_theme(application: QApplication) -> None:
     application.setStyle("Fusion")
     palette = QPalette()
     colors = {
-        QPalette.ColorRole.Window: "#16191d",
+        QPalette.ColorRole.Window: "#20242a",
         QPalette.ColorRole.WindowText: "#e8eaed",
-        QPalette.ColorRole.Base: "#14171b",
-        QPalette.ColorRole.AlternateBase: "#1a1d22",
-        QPalette.ColorRole.ToolTipBase: "#2a2e34",
+        QPalette.ColorRole.Base: "#1f2328",
+        QPalette.ColorRole.AlternateBase: "#252a30",
+        QPalette.ColorRole.ToolTipBase: "#343940",
         QPalette.ColorRole.ToolTipText: "#ffffff",
         QPalette.ColorRole.Text: "#e8eaed",
-        QPalette.ColorRole.Button: "#2b2f36",
+        QPalette.ColorRole.Button: "#343940",
         QPalette.ColorRole.ButtonText: "#eef0f3",
         QPalette.ColorRole.BrightText: "#ffffff",
         QPalette.ColorRole.Link: "#72ddff",
@@ -694,8 +694,8 @@ def apply_dark_theme(application: QApplication) -> None:
     palette.setColor(disabled, QPalette.ColorRole.WindowText, QColor("#707782"))
     palette.setColor(disabled, QPalette.ColorRole.Text, QColor("#707782"))
     palette.setColor(disabled, QPalette.ColorRole.ButtonText, QColor("#696f78"))
-    palette.setColor(disabled, QPalette.ColorRole.Base, QColor("#1b1e23"))
-    palette.setColor(disabled, QPalette.ColorRole.Button, QColor("#22252a"))
+    palette.setColor(disabled, QPalette.ColorRole.Base, QColor("#24282e"))
+    palette.setColor(disabled, QPalette.ColorRole.Button, QColor("#292d33"))
 
     application.setPalette(palette)
     application.setStyleSheet(DARK_STYLE_SHEET)
