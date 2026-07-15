@@ -149,6 +149,10 @@ class MainWindow(QMainWindow):
             self.meshing_panel,
         ):
             panel.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+            panel_layout = panel.layout()
+            if panel_layout is not None:
+                panel_layout.setContentsMargins(8, 7, 8, 7)
+                panel_layout.setSpacing(6)
 
         self._build_central_widget()
         self._build_actions()
@@ -194,8 +198,8 @@ class MainWindow(QMainWindow):
         self.workspace_bar = QWidget()
         self.workspace_bar.setObjectName("workspaceBar")
         workspace_layout = QHBoxLayout(self.workspace_bar)
-        workspace_layout.setContentsMargins(12, 0, 12, 0)
-        workspace_layout.setSpacing(12)
+        workspace_layout.setContentsMargins(9, 0, 9, 0)
+        workspace_layout.setSpacing(9)
         workspace_label = QLabel("WORKSPACE")
         workspace_label.setObjectName("workspaceLabel")
         self.workspace_tabs = QTabBar()
@@ -210,11 +214,11 @@ class MainWindow(QMainWindow):
 
         self.project_pane = QWidget()
         self.project_pane.setObjectName("projectPane")
-        self.project_pane.setMinimumWidth(170)
-        self.project_pane.setMaximumWidth(250)
+        self.project_pane.setMinimumWidth(150)
+        self.project_pane.setMaximumWidth(215)
         project_layout = QVBoxLayout(self.project_pane)
-        project_layout.setContentsMargins(10, 12, 10, 10)
-        project_layout.setSpacing(8)
+        project_layout.setContentsMargins(7, 8, 7, 7)
+        project_layout.setSpacing(5)
 
         project_title = QLabel("PROJECT")
         project_title.setObjectName("projectPaneTitle")
@@ -229,8 +233,8 @@ class MainWindow(QMainWindow):
 
         self.properties_pane = QWidget()
         self.properties_pane.setObjectName("propertiesPane")
-        self.properties_pane.setMinimumWidth(300)
-        self.properties_pane.setMaximumWidth(480)
+        self.properties_pane.setMinimumWidth(285)
+        self.properties_pane.setMaximumWidth(420)
         properties_layout = QVBoxLayout(self.properties_pane)
         properties_layout.setContentsMargins(0, 0, 0, 0)
         properties_layout.setSpacing(0)
@@ -238,7 +242,7 @@ class MainWindow(QMainWindow):
         properties_heading = QWidget()
         properties_heading.setObjectName("propertiesHeading")
         heading_layout = QVBoxLayout(properties_heading)
-        heading_layout.setContentsMargins(12, 8, 12, 8)
+        heading_layout.setContentsMargins(9, 5, 9, 5)
         heading_layout.setSpacing(1)
         heading_label = QLabel("PROPERTIES")
         heading_label.setObjectName("propertiesPaneTitle")
@@ -347,7 +351,7 @@ class MainWindow(QMainWindow):
         self.main_splitter.setStretchFactor(2, 0)
         for index in range(3):
             self.main_splitter.setCollapsible(index, False)
-        self.main_splitter.setSizes((210, 650, 340))
+        self.main_splitter.setSizes((175, 735, 290))
 
         self.activity_panel = QWidget()
         self.activity_panel.setObjectName("activityPanel")
@@ -357,8 +361,8 @@ class MainWindow(QMainWindow):
         activity_heading = QWidget()
         activity_heading.setObjectName("activityHeading")
         activity_heading_layout = QHBoxLayout(activity_heading)
-        activity_heading_layout.setContentsMargins(8, 0, 12, 0)
-        activity_heading_layout.setSpacing(8)
+        activity_heading_layout.setContentsMargins(6, 0, 9, 0)
+        activity_heading_layout.setSpacing(6)
         self.activity_toggle = QToolButton()
         self.activity_toggle.setObjectName("activityToggle")
         self.activity_toggle.setText("MESSAGES")
@@ -381,7 +385,7 @@ class MainWindow(QMainWindow):
         self.activity_log.setReadOnly(True)
         self.activity_log.setMaximumBlockCount(300)
         self.activity_log.setVisible(False)
-        self.activity_log.setFixedHeight(115)
+        self.activity_log.setFixedHeight(96)
         activity_layout.addWidget(activity_heading)
         activity_layout.addWidget(self.activity_log)
         self.activity_toggle.toggled.connect(self._set_activity_expanded)
@@ -413,8 +417,8 @@ class MainWindow(QMainWindow):
         page = QWidget()
         page.setObjectName("propertyPage")
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(10, 10, 10, 10)
-        layout.setSpacing(10)
+        layout.setContentsMargins(7, 7, 7, 7)
+        layout.setSpacing(7)
         for panel in panels:
             layout.addWidget(panel)
         layout.addStretch(1)
