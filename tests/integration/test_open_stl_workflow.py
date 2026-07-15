@@ -31,7 +31,9 @@ def test_open_stl_can_be_capped_meshed_and_loaded_by_femx(tmp_path: Path) -> Non
     assert capped.validation.is_valid_for_meshing
     assert generated.boundary_element_counts == {
         "wall": 48,
-        "inlet": 22,
-        "outlet": 22,
+        "inlet": capped.cap_triangle_counts[capped.created_boundary_ids[0]],
+        "outlet": capped.cap_triangle_counts[capped.created_boundary_ids[1]],
     }
+    assert generated.boundary_element_counts["inlet"] > 22
+    assert generated.boundary_element_counts["outlet"] > 22
     assert loaded.boundary_element_counts == generated.boundary_element_counts

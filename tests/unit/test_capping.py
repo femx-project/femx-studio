@@ -27,16 +27,26 @@ def test_caps_both_open_ends_with_separate_boundaries() -> None:
     assert original.num_triangles == 48
     assert len(detect_openings(original)) == 2
     assert result.created_boundary_ids == (1, 2)
-    assert result.cap_triangle_counts == {1: 22, 2: 22}
-    assert result.surface.num_points == original.num_points
-    assert np.array_equal(result.surface.points(), original.points())
-    assert result.surface.num_triangles == 92
+    assert set(result.cap_triangle_counts) == {1, 2}
+    assert all(count > 22 for count in result.cap_triangle_counts.values())
+    assert result.surface.num_points > original.num_points
+    assert np.array_equal(
+        result.surface.points()[: original.num_points],
+        original.points(),
+    )
+    assert result.surface.num_triangles == (
+        original.num_triangles + sum(result.cap_triangle_counts.values())
+    )
     assert result.validation.is_watertight
     assert result.validation.is_valid_for_meshing
     assert detect_openings(result.surface) == ()
     assert np.count_nonzero(result.surface.boundary_ids() == 0) == 48
-    assert np.count_nonzero(result.surface.boundary_ids() == 1) == 22
-    assert np.count_nonzero(result.surface.boundary_ids() == 2) == 22
+    assert np.count_nonzero(result.surface.boundary_ids() == 1) == (
+        result.cap_triangle_counts[1]
+    )
+    assert np.count_nonzero(result.surface.boundary_ids() == 2) == (
+        result.cap_triangle_counts[2]
+    )
     assert result.surface.boundaries[1].name == "boundary_1"
     assert result.surface.boundaries[2].name == "boundary_2"
     assert result.surface.boundaries[1].kind is BoundaryType.OTHER
@@ -53,6 +63,24 @@ def test_caps_one_remaining_end_and_preserves_existing_boundary() -> None:
     assert result.surface.boundaries[2].name == "outlet"
     assert result.validation.is_watertight
     assert result.validation.is_valid_for_meshing
+
+
+def test_cap_target_size_controls_interior_mesh_density() -> None:
+    original = open_cylinder_surface(resolution=12)
+
+    coarse = cap_openings(original, target_size=0.8)
+    fine = cap_openings(original, target_size=0.25)
+
+    assert fine.surface.num_points > coarse.surface.num_points
+    assert fine.surface.num_triangles > coarse.surface.num_triangles
+    assert coarse.validation.is_valid_for_meshing
+    assert fine.validation.is_valid_for_meshing
+
+
+@pytest.mark.parametrize("target_size", (0.0, -1.0, float("nan")))
+def test_rejects_invalid_cap_target_size(target_size: float) -> None:
+    with pytest.raises(CapGenerationError, match="target size"):
+        cap_openings(open_cylinder_surface(), target_size=target_size)
 
 
 def test_closed_surface_is_returned_without_new_boundaries() -> None:

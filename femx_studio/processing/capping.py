@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Iterable, Sequence
 
+import gmsh
 import numpy as np
 from vtk import vtkCellArray, vtkPoints, vtkPolyData
 from vtk.util.numpy_support import (
@@ -30,6 +31,14 @@ class CapResult:
     created_boundary_ids: tuple[int, ...]
     cap_triangle_counts: dict[int, int]
     validation: SurfaceValidationReport
+
+
+@dataclass(frozen=True, slots=True)
+class _CapMesh:
+    """One opening mesh with point IDs already mapped to the output surface."""
+
+    interior_points: np.ndarray
+    triangles: np.ndarray
 
 
 _CAP_COLORS = (
@@ -235,6 +244,184 @@ def _triangulate_loop(surface: SurfaceModel, opening: OpeningLoop) -> np.ndarray
     return result
 
 
+def _opening_frame(
+    surface: SurfaceModel,
+    opening: OpeningLoop,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    coordinates = surface.points()[np.asarray(opening.point_ids, dtype=np.int64)]
+    center = coordinates.mean(axis=0)
+    normal = np.asarray(opening.plane_normal, dtype=float)
+    reference = np.zeros(3)
+    reference[int(np.argmin(np.abs(normal)))] = 1.0
+    first_axis = np.cross(normal, reference)
+    first_axis /= np.linalg.norm(first_axis)
+    second_axis = np.cross(normal, first_axis)
+    projected = np.column_stack(
+        (
+            (coordinates - center) @ first_axis,
+            (coordinates - center) @ second_axis,
+        )
+    )
+    return center, first_axis, second_axis, projected
+
+
+def _cap_target_size(
+    surface: SurfaceModel,
+    opening: OpeningLoop,
+    requested_size: float | None,
+) -> float:
+    if requested_size is not None:
+        if not np.isfinite(requested_size) or requested_size <= 0.0:
+            raise CapGenerationError("cap target size must be positive and finite")
+        return float(requested_size)
+
+    points = surface.points()
+    opening_point_mask = np.zeros(surface.num_points, dtype=bool)
+    opening_point_mask[np.asarray(opening.point_ids, dtype=np.int64)] = True
+    surface_triangles = surface.triangles()
+    adjacent_triangles = surface_triangles[
+        np.any(opening_point_mask[surface_triangles], axis=1)
+    ]
+    corners = points[adjacent_triangles]
+    double_areas = np.linalg.norm(
+        np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]),
+        axis=1,
+    )
+    # Convert each adjacent wall-triangle area to the edge length of an
+    # equilateral triangle with the same area, then use a robust local median.
+    equivalent_edge_lengths = np.sqrt(2.0 * double_areas / np.sqrt(3.0))
+    target_size = float(np.median(equivalent_edge_lengths))
+    if not np.isfinite(target_size) or target_size <= 0.0:
+        raise CapGenerationError("opening boundary has an invalid edge length")
+    return target_size
+
+
+def _remesh_opening(
+    surface: SurfaceModel,
+    opening: OpeningLoop,
+    first_interior_point_id: int,
+    target_size: float | None,
+) -> _CapMesh:
+    """Fill one fixed rim with a target-sized planar triangle mesh."""
+
+    if gmsh.isInitialized():
+        raise CapGenerationError(
+            "Gmsh is already initialized; cap meshing must own its process state"
+        )
+
+    center, first_axis, second_axis, projected = _opening_frame(surface, opening)
+    mesh_size = _cap_target_size(surface, opening, target_size)
+    gmsh.initialize()
+    try:
+        gmsh.option.setNumber("General.Terminal", 0)
+        gmsh.option.setNumber("Mesh.ElementOrder", 1)
+        gmsh.option.setNumber("Mesh.MeshSizeMin", mesh_size)
+        gmsh.option.setNumber("Mesh.MeshSizeMax", mesh_size)
+        gmsh.model.add("femx-studio-cap")
+
+        point_entities = [
+            gmsh.model.geo.addPoint(float(x), float(y), 0.0, mesh_size)
+            for x, y in projected
+        ]
+        line_entities = [
+            gmsh.model.geo.addLine(
+                point_entities[index],
+                point_entities[(index + 1) % opening.num_edges],
+            )
+            for index in range(opening.num_edges)
+        ]
+        curve_loop = gmsh.model.geo.addCurveLoop(line_entities)
+        plane_surface = gmsh.model.geo.addPlaneSurface([curve_loop])
+        gmsh.model.geo.synchronize()
+        for line_entity in line_entities:
+            gmsh.model.mesh.setTransfiniteCurve(line_entity, 2)
+        gmsh.model.mesh.generate(2)
+
+        node_tags, node_coordinates, _ = gmsh.model.mesh.getNodes()
+        coordinates_by_tag = {
+            int(tag): coordinate
+            for tag, coordinate in zip(
+                node_tags,
+                np.asarray(node_coordinates, dtype=float).reshape((-1, 3)),
+                strict=True,
+            )
+        }
+        output_id_by_node_tag: dict[int, int] = {}
+        for point_entity, point_id in zip(
+            point_entities,
+            opening.point_ids,
+            strict=True,
+        ):
+            point_node_tags, _, _ = gmsh.model.mesh.getNodes(0, point_entity)
+            if len(point_node_tags) != 1:
+                raise CapGenerationError(
+                    "cap meshing changed an opening boundary vertex"
+                )
+            output_id_by_node_tag[int(point_node_tags[0])] = int(point_id)
+
+        if any(
+            len(gmsh.model.mesh.getNodes(1, line_entity)[0])
+            for line_entity in line_entities
+        ):
+            raise CapGenerationError("cap meshing subdivided an opening boundary edge")
+
+        element_types, _element_tags, element_nodes = gmsh.model.mesh.getElements(
+            2,
+            plane_surface,
+        )
+        triangle_node_tags: list[np.ndarray] = []
+        for element_type, connectivity in zip(
+            element_types,
+            element_nodes,
+            strict=True,
+        ):
+            name, dimension, order, num_nodes, _, _ = (
+                gmsh.model.mesh.getElementProperties(int(element_type))
+            )
+            if dimension != 2 or order != 1 or num_nodes != 3:
+                raise CapGenerationError(
+                    f"unsupported cap element: {name} (order {order})"
+                )
+            triangle_node_tags.append(
+                np.asarray(connectivity, dtype=np.int64).reshape((-1, 3))
+            )
+        if not triangle_node_tags:
+            raise CapGenerationError("Gmsh generated no cap triangles")
+        gmsh_triangles = np.vstack(triangle_node_tags)
+
+        used_node_tags = {int(value) for value in gmsh_triangles.reshape(-1)}
+        interior_node_tags = sorted(used_node_tags - output_id_by_node_tag.keys())
+        interior_points = np.empty((len(interior_node_tags), 3), dtype=float)
+        for offset, node_tag in enumerate(interior_node_tags):
+            try:
+                planar_coordinate = coordinates_by_tag[node_tag]
+            except KeyError as error:
+                raise CapGenerationError(
+                    "cap triangle references an unknown Gmsh node"
+                ) from error
+            interior_points[offset] = (
+                center
+                + planar_coordinate[0] * first_axis
+                + planar_coordinate[1] * second_axis
+            )
+            output_id_by_node_tag[node_tag] = first_interior_point_id + offset
+
+        triangles = np.asarray(
+            [
+                [output_id_by_node_tag[int(node_tag)] for node_tag in triangle]
+                for triangle in gmsh_triangles
+            ],
+            dtype=np.int64,
+        )
+        return _CapMesh(interior_points=interior_points, triangles=triangles)
+    except CapGenerationError:
+        raise
+    except Exception as error:
+        raise CapGenerationError(f"Gmsh cap meshing failed: {error}") from error
+    finally:
+        gmsh.finalize()
+
+
 def _orient_cap(
     triangles: np.ndarray,
     opening: OpeningLoop,
@@ -273,11 +460,12 @@ def _orient_cap(
 
 def _make_poly_data(
     source: SurfaceModel,
+    point_coordinates: np.ndarray,
     triangles: np.ndarray,
     boundary_ids: np.ndarray,
 ) -> vtkPolyData:
     points = vtkPoints()
-    points.SetData(numpy_to_vtk(source.points(), deep=True))
+    points.SetData(numpy_to_vtk(point_coordinates, deep=True))
 
     polygons = vtkCellArray()
     offsets = np.arange(0, 3 * (len(triangles) + 1), 3, dtype=np.int64)
@@ -292,7 +480,12 @@ def _make_poly_data(
     output = vtkPolyData()
     output.SetPoints(points)
     output.SetPolys(polygons)
-    output.GetPointData().DeepCopy(source.poly_data.GetPointData())
+    source_point_data = source.poly_data.GetPointData()
+    if source_point_data.GetNumberOfArrays():
+        output_point_data = output.GetPointData()
+        output_point_data.CopyAllocate(source_point_data, len(point_coordinates))
+        for point_id in range(source.num_points):
+            output_point_data.CopyData(source_point_data, point_id, point_id)
     output.GetFieldData().DeepCopy(source.poly_data.GetFieldData())
     output.GetCellData().AddArray(labels)
     output.GetCellData().SetActiveScalars("boundary_id")
@@ -344,11 +537,14 @@ def cap_openings(
     boundary_names: Sequence[str] | None = None,
     source: BoundarySource = BoundarySource.ORIGINAL_OPENING,
     boundary_sources: Sequence[BoundarySource] | None = None,
+    target_size: float | None = None,
 ) -> CapResult:
     """Attach a separate labeled cap to each selected opening.
 
     The input surface is not modified. If ``openings`` is omitted, every
-    detected opening is capped.
+    detected opening is capped. Rim edges remain fixed while Gmsh adds cap
+    interior points. By default, the target size is inferred from triangles
+    adjacent to each opening.
     """
 
     input_report = validate_surface(surface)
@@ -381,19 +577,31 @@ def cap_openings(
 
     cap_triangles: list[np.ndarray] = []
     cap_ids: list[np.ndarray] = []
+    interior_point_blocks: list[np.ndarray] = []
     triangle_counts: dict[int, int] = {}
     for opening, boundary_id in zip(selected_openings, new_ids, strict=True):
+        first_interior_point_id = surface.num_points + sum(
+            len(points) for points in interior_point_blocks
+        )
+        cap_mesh = _remesh_opening(
+            surface,
+            opening,
+            first_interior_point_id,
+            target_size,
+        )
         triangles = _orient_cap(
-            _triangulate_loop(surface, opening),
+            cap_mesh.triangles,
             opening,
             directed_surface_edges,
         )
+        interior_point_blocks.append(cap_mesh.interior_points)
         cap_triangles.append(triangles)
         cap_ids.append(np.full(len(triangles), boundary_id, dtype=np.int64))
         triangle_counts[boundary_id] = len(triangles)
 
     combined_triangles = np.vstack((surface.triangles(), *cap_triangles))
     combined_ids = np.concatenate((surface.boundary_ids(), *cap_ids))
+    combined_points = np.vstack((surface.points(), *interior_point_blocks))
 
     boundaries = dict(surface.boundaries)
     for index, (boundary_id, name, boundary_source) in enumerate(
@@ -408,7 +616,12 @@ def cap_openings(
         )
 
     capped = SurfaceModel(
-        poly_data=_make_poly_data(surface, combined_triangles, combined_ids),
+        poly_data=_make_poly_data(
+            surface,
+            combined_points,
+            combined_triangles,
+            combined_ids,
+        ),
         boundaries=boundaries,
         length_unit=surface.length_unit,
     )

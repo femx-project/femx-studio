@@ -15,6 +15,8 @@ The current GUI can load and validate an STL or PLY surface, detect existing
 opening loops, create interactive plane-cut previews, retain either side of a
 cut, and create separately labeled cap boundaries. Plane cuts can be undone,
 and cap names and semantic types can then be edited from the boundary table.
+Caps are locally remeshed with fixed rim edges and interior triangles sized to
+match the adjacent surface mesh.
 Once validation passes, the GUI can generate a labeled Gmsh tetrahedral mesh
 with an automatic or user-selected target element size.
 
