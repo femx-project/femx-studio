@@ -3,7 +3,14 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QButtonGroup,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 
 class CutPanel(QWidget):
@@ -13,78 +20,113 @@ class CutPanel(QWidget):
     flip_requested = Signal()
     apply_requested = Signal()
     cancel_requested = Signal()
-    undo_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("cutPanel")
-        self._undo_available = False
+        self._surface_available = False
+        self._normal_side_selected = True
 
-        title = QLabel("Plane Cut")
-        title.setObjectName("panelTitle")
+        self.idle_widget = QWidget()
+        self.idle_widget.setObjectName("cutIdleState")
+        idle_layout = QVBoxLayout(self.idle_widget)
+        idle_layout.setContentsMargins(0, 0, 0, 0)
+        idle_layout.setSpacing(6)
+
+        idle_title = QLabel("Geometry Tools")
+        idle_title.setObjectName("panelTitle")
 
         self.status_value = QLabel("Load a surface to create a plane cut")
         self.status_value.setObjectName("cutStatus")
         self.status_value.setWordWrap(True)
 
-        self.start_button = QPushButton("Start Plane Cut")
-        self.start_button.setObjectName("startPlaneCutButton")
+        self.start_button = QPushButton("◇  Plane Cut")
+        self.start_button.setObjectName("planeCutToolButton")
         self.start_button.setEnabled(False)
         self.start_button.clicked.connect(self.start_requested)
+        idle_layout.addWidget(idle_title)
+        idle_layout.addWidget(self.status_value)
+        idle_layout.addWidget(self.start_button)
 
-        self.undo_button = QPushButton("Undo Cut")
-        self.undo_button.setObjectName("undoPlaneCutButton")
-        self.undo_button.setEnabled(False)
-        self.undo_button.clicked.connect(self.undo_requested)
+        self.editor_widget = QWidget()
+        self.editor_widget.setObjectName("cutEditorState")
+        editor_layout = QVBoxLayout(self.editor_widget)
+        editor_layout.setContentsMargins(0, 0, 0, 0)
+        editor_layout.setSpacing(6)
 
-        start_buttons = QHBoxLayout()
-        start_buttons.addWidget(self.start_button)
-        start_buttons.addWidget(self.undo_button)
+        editor_title = QLabel("Cut Plane")
+        editor_title.setObjectName("panelTitle")
+        self.editor_status = QLabel("Drag or rotate the plane in the 3D view")
+        self.editor_status.setObjectName("cutStatus")
+        self.editor_status.setWordWrap(True)
+        side_label = QLabel("Kept side")
+        side_label.setObjectName("fieldLabel")
 
-        self.flip_button = QPushButton("Flip Kept Side")
-        self.flip_button.setObjectName("flipPlaneCutButton")
-        self.flip_button.setEnabled(False)
-        self.flip_button.clicked.connect(self.flip_requested)
+        self.normal_side_button = QPushButton("Normal")
+        self.normal_side_button.setObjectName("normalCutSideButton")
+        self.normal_side_button.setCheckable(True)
+        self.opposite_side_button = QPushButton("Opposite")
+        self.opposite_side_button.setObjectName("oppositeCutSideButton")
+        self.opposite_side_button.setCheckable(True)
+        self.side_group = QButtonGroup(self)
+        self.side_group.setExclusive(True)
+        self.side_group.addButton(self.normal_side_button, 1)
+        self.side_group.addButton(self.opposite_side_button, 0)
+        self.side_group.idClicked.connect(self._side_selected)
+        self.normal_side_button.setChecked(True)
+
+        side_buttons = QHBoxLayout()
+        side_buttons.setContentsMargins(0, 0, 0, 0)
+        side_buttons.setSpacing(0)
+        side_buttons.addWidget(self.normal_side_button)
+        side_buttons.addWidget(self.opposite_side_button)
 
         self.apply_button = QPushButton("Apply Cut")
         self.apply_button.setObjectName("applyPlaneCutButton")
-        self.apply_button.setEnabled(False)
         self.apply_button.clicked.connect(self.apply_requested)
 
         self.cancel_button = QPushButton("Cancel")
         self.cancel_button.setObjectName("cancelPlaneCutButton")
-        self.cancel_button.setEnabled(False)
         self.cancel_button.clicked.connect(self.cancel_requested)
 
-        edit_buttons = QHBoxLayout()
-        edit_buttons.addWidget(self.flip_button)
-        edit_buttons.addWidget(self.apply_button)
-        edit_buttons.addWidget(self.cancel_button)
+        action_buttons = QHBoxLayout()
+        action_buttons.setContentsMargins(0, 0, 0, 0)
+        action_buttons.setSpacing(6)
+        action_buttons.addWidget(self.cancel_button)
+        action_buttons.addWidget(self.apply_button)
+
+        editor_layout.addWidget(editor_title)
+        editor_layout.addWidget(self.editor_status)
+        editor_layout.addWidget(side_label)
+        editor_layout.addLayout(side_buttons)
+        editor_layout.addLayout(action_buttons)
 
         layout = QVBoxLayout(self)
-        layout.addWidget(title)
-        layout.addWidget(self.status_value)
-        layout.addLayout(start_buttons)
-        layout.addLayout(edit_buttons)
+        layout.addWidget(self.idle_widget)
+        layout.addWidget(self.editor_widget)
+        self.editor_widget.setVisible(False)
 
     def set_surface_available(self, _surface: object) -> None:
+        self._surface_available = True
         self.set_active(False)
-        self.status_value.setText("Start a cut, then drag or rotate the plane")
 
     def set_active(self, active: bool) -> None:
-        self.start_button.setEnabled(not active)
-        self.flip_button.setEnabled(active)
-        self.apply_button.setEnabled(active)
-        self.cancel_button.setEnabled(active)
-        self.undo_button.setEnabled(self._undo_available and not active)
-        if active:
+        self.idle_widget.setVisible(not active)
+        self.editor_widget.setVisible(active)
+        self.start_button.setEnabled(self._surface_available and not active)
+        if not active:
             self.status_value.setText(
-                "Drag the plane in the 3D view; the visible side will be kept"
+                "Choose Plane Cut to create an interactive cutting plane"
+                if self._surface_available
+                else "Load a surface to create a plane cut"
             )
-        else:
-            self.status_value.setText("Start a cut, then drag or rotate the plane")
+            return
+        self._normal_side_selected = True
+        self.normal_side_button.setChecked(True)
 
-    def set_undo_available(self, available: bool) -> None:
-        self._undo_available = available
-        if not self.apply_button.isEnabled():
-            self.undo_button.setEnabled(available)
+    def _side_selected(self, button_id: int) -> None:
+        normal_side = bool(button_id)
+        if normal_side == self._normal_side_selected:
+            return
+        self._normal_side_selected = normal_side
+        self.flip_requested.emit()

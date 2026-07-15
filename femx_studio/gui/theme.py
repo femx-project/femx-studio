@@ -205,6 +205,11 @@ QWidget#meshingPanel {
     border-radius: 6px;
 }
 
+QWidget#cutIdleState,
+QWidget#cutEditorState {
+    background-color: transparent;
+}
+
 QLabel {
     background-color: transparent;
 }
@@ -214,6 +219,11 @@ QLabel#panelTitle {
     font-size: 12px;
     font-weight: 600;
     padding: 0 0 2px 1px;
+}
+
+QLabel#fieldLabel {
+    color: #aeb5be;
+    font-size: 10px;
 }
 
 QLabel#validationStatus,
@@ -313,6 +323,68 @@ QPushButton:disabled {
     background-color: #22252a;
     color: #696f78;
     border-color: #30343a;
+}
+
+QPushButton#planeCutToolButton {
+    min-height: 34px;
+    padding: 3px 10px;
+    text-align: left;
+    background: qlineargradient(
+        x1: 0, y1: 0, x2: 1, y2: 0,
+        stop: 0 #292e35, stop: 1 #22262c
+    );
+    color: #f0f2f5;
+    border-color: #535b66;
+    border-radius: 5px;
+    font-weight: 600;
+}
+
+QPushButton#planeCutToolButton:hover {
+    background: qlineargradient(
+        x1: 0, y1: 0, x2: 1, y2: 0,
+        stop: 0 #353b44, stop: 1 #292e36
+    );
+    border-color: #8a939f;
+}
+
+QPushButton#planeCutToolButton:disabled {
+    background-color: #24282e;
+    color: #686f78;
+    border-color: #363c44;
+}
+
+QPushButton#normalCutSideButton,
+QPushButton#oppositeCutSideButton {
+    min-height: 23px;
+    background-color: #171b20;
+    color: #aeb5be;
+    border-color: #454c55;
+    border-radius: 0;
+}
+
+QPushButton#normalCutSideButton {
+    border-top-left-radius: 4px;
+    border-bottom-left-radius: 4px;
+}
+
+QPushButton#oppositeCutSideButton {
+    border-left: 0;
+    border-top-right-radius: 4px;
+    border-bottom-right-radius: 4px;
+}
+
+QPushButton#normalCutSideButton:hover,
+QPushButton#oppositeCutSideButton:hover {
+    background-color: #292e35;
+    color: #ffffff;
+}
+
+QPushButton#normalCutSideButton:checked,
+QPushButton#oppositeCutSideButton:checked {
+    background-color: #c9cdd2;
+    color: #171a1e;
+    border-color: #e1e4e8;
+    font-weight: 600;
 }
 
 QPushButton#importButton,

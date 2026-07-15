@@ -201,6 +201,7 @@ class MainWindow(QMainWindow):
         self.remesh_panel = RemeshPanel()
         self.meshing_panel = MeshingPanel()
         self.vtk_view = VtkSurfaceView()
+        self._cut_undo_available = False
         for panel in (
             self.import_panel,
             self.validation_panel,
@@ -666,10 +667,19 @@ class MainWindow(QMainWindow):
         exit_action.setShortcut(QKeySequence.StandardKey.Quit)
         exit_action.triggered.connect(self.close)
 
+        self.undo_cut_action = QAction("Undo Cut", self)
+        self.undo_cut_action.setObjectName("undoCutAction")
+        self.undo_cut_action.setShortcut(QKeySequence.StandardKey.Undo)
+        self.undo_cut_action.setEnabled(False)
+        self.undo_cut_action.triggered.connect(self.undo_plane_cut)
+
         file_menu = self.app_menu_bar.addMenu("File")
         file_menu.addAction(self.open_action)
         file_menu.addSeparator()
         file_menu.addAction(exit_action)
+
+        edit_menu = self.app_menu_bar.addMenu("Edit")
+        edit_menu.addAction(self.undo_cut_action)
 
         view_menu = self.app_menu_bar.addMenu("View")
         view_menu.addAction(self.fit_action)
@@ -683,7 +693,6 @@ class MainWindow(QMainWindow):
         self.cut_panel.flip_requested.connect(self.flip_plane_cut_side)
         self.cut_panel.apply_requested.connect(self.apply_plane_cut)
         self.cut_panel.cancel_requested.connect(self.cancel_plane_cut)
-        self.cut_panel.undo_requested.connect(self.undo_plane_cut)
         self.remesh_panel.remesh_requested.connect(self.remesh_surface)
         self.remesh_panel.undo_requested.connect(self.undo_surface_remesh)
         self.meshing_panel.browse_requested.connect(self._choose_mesh_output)
@@ -722,7 +731,7 @@ class MainWindow(QMainWindow):
         self.session.boundaries_changed.connect(self.vtk_view.update_boundary_metadata)
         self.session.boundaries_changed.connect(self._update_project_surface)
         self.session.cut_undo_available_changed.connect(
-            self.cut_panel.set_undo_available
+            self._set_cut_undo_available
         )
         self.session.remesh_undo_available_changed.connect(
             self.remesh_panel.set_undo_available
@@ -738,6 +747,12 @@ class MainWindow(QMainWindow):
         )
         self.boundary_panel.update_requested.connect(self.update_boundary)
         self.session.status_message.connect(self._show_status_message)
+
+    def _set_cut_undo_available(self, available: bool) -> None:
+        """Track cut history while disabling Undo during an active preview."""
+
+        self._cut_undo_available = available
+        self.undo_cut_action.setEnabled(available and not self.vtk_view.cut_active)
 
     def _choose_surface(self) -> None:
         dialog = QFileDialog(
@@ -827,6 +842,7 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Could not start plane cut", str(error))
             return False
         self.cut_panel.set_active(True)
+        self.undo_cut_action.setEnabled(False)
         self._show_status_message("Drag or rotate the plane, then apply the cut")
         return True
 
@@ -862,6 +878,7 @@ class MainWindow(QMainWindow):
 
         self.vtk_view.cancel_plane_cut()
         self.cut_panel.set_active(False)
+        self.undo_cut_action.setEnabled(self._cut_undo_available)
         self._show_status_message("Plane cut canceled")
 
     def undo_plane_cut(self) -> bool:

@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from PySide6.QtCore import QPoint, QSize, Qt
-from PySide6.QtGui import QCursor, QGuiApplication
+from PySide6.QtGui import QCursor, QGuiApplication, QKeySequence
 from PySide6.QtWidgets import QApplication, QFileDialog, QToolBar, QToolButton
 from vtk import vtkCutter, vtkPLYWriter, vtkSTLWriter
 from vtkmodules.vtkCommonCore import reference
@@ -99,8 +99,13 @@ def test_main_window_uses_black_client_title_bar(qtbot) -> None:
     assert window.window_title_bar.close_button.objectName() == "windowCloseButton"
     assert [action.text() for action in window.app_menu_bar.actions()] == [
         "File",
+        "Edit",
         "View",
     ]
+    assert window.undo_cut_action.shortcut().matches(
+        QKeySequence(QKeySequence.StandardKey.Undo)
+    ) == QKeySequence.SequenceMatch.ExactMatch
+    assert not window.undo_cut_action.isEnabled()
     assert not window.mask().contains(QPoint(0, 0))
     assert window.mask().contains(window.rect().center())
     assert window.main_splitter.handleWidth() == 3
@@ -495,27 +500,47 @@ def test_plane_cut_workflow_applies_caps_and_undoes(qtbot, tmp_path: Path) -> No
     qtbot.addWidget(window)
     assert window.load_surface(str(path), "mm")
     original = window.session.surface
+    assert not window.cut_panel.idle_widget.isHidden()
+    assert window.cut_panel.editor_widget.isHidden()
+    assert window.cut_panel.start_button.isEnabled()
 
     assert window.start_plane_cut()
     assert window.vtk_view.cut_active
+    assert window.cut_panel.idle_widget.isHidden()
+    assert not window.cut_panel.editor_widget.isHidden()
+    assert window.cut_panel.normal_side_button.isChecked()
+    assert not window.cut_panel.opposite_side_button.isChecked()
+    assert not window.undo_cut_action.isEnabled()
     assert window.cut_panel.apply_button.isEnabled()
+
+    window.cut_panel.opposite_side_button.click()
+    assert not window.vtk_view.plane_cut_parameters()[2]
+    window.cut_panel.normal_side_button.click()
+    assert window.vtk_view.plane_cut_parameters()[2]
     assert window.apply_plane_cut()
 
     assert not window.vtk_view.cut_active
+    assert not window.cut_panel.idle_widget.isHidden()
+    assert window.cut_panel.editor_widget.isHidden()
     assert window.session.surface is not original
     assert len(window.session.openings) == 1
     assert window.openings_panel.cap_all_button.isEnabled()
-    assert window.cut_panel.undo_button.isEnabled()
+    assert window.undo_cut_action.isEnabled()
     assert window.validation_panel.status_value.text().startswith("Open surface")
+
+    assert window.start_plane_cut()
+    assert not window.undo_cut_action.isEnabled()
+    window.cancel_plane_cut()
+    assert window.undo_cut_action.isEnabled()
 
     assert window.cap_openings()
     created_id = max(window.session.surface.boundaries)
     assert window.session.surface.boundaries[created_id].source is BoundarySource.CUT
     assert window.validation_panel.status_value.text() == "Ready for volume meshing"
 
-    assert window.undo_plane_cut()
+    window.undo_cut_action.trigger()
     assert window.session.surface is original
-    assert not window.cut_panel.undo_button.isEnabled()
+    assert not window.undo_cut_action.isEnabled()
 
 
 def test_remesh_panel_updates_complete_surface_and_undoes(
