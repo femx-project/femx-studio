@@ -47,7 +47,9 @@ class _VisibleCursorQVTKRenderWindowInteractor(QVTKRenderWindowInteractor):
         self.setCursor(Qt.CursorShape.ArrowCursor)
 
     def ShowCursor(self) -> None:  # noqa: N802
-        self.setCursor(Qt.CursorShape.ArrowCursor)
+        super().ShowCursor()
+        if self.cursor().shape() is Qt.CursorShape.BlankCursor:
+            self.setCursor(Qt.CursorShape.ArrowCursor)
 
     def enterEvent(self, event) -> None:  # noqa: N802, ANN001
         super().enterEvent(event)

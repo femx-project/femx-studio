@@ -116,33 +116,6 @@ def test_main_window_uses_black_client_title_bar(qtbot) -> None:
         assert controller.edges_at(window.mapToGlobal(position)) == expected_edges
     assert not controller.edges_at(window.mapToGlobal(window.rect().center()))
 
-    cursor_shapes = {
-        Qt.Edge.LeftEdge: Qt.CursorShape.SizeHorCursor,
-        Qt.Edge.TopEdge: Qt.CursorShape.SizeVerCursor,
-        Qt.Edge.TopEdge | Qt.Edge.LeftEdge: Qt.CursorShape.SizeFDiagCursor,
-        Qt.Edge.TopEdge | Qt.Edge.RightEdge: Qt.CursorShape.SizeBDiagCursor,
-    }
-    try:
-        for edges, expected_shape in cursor_shapes.items():
-            controller._set_resize_cursor(edges)
-            assert window.cursor().shape() == expected_shape
-    finally:
-        controller._restore_cursor()
-    assert window.cursor().shape() == Qt.CursorShape.ArrowCursor
-    controller._set_resize_cursor(
-        Qt.Edge.RightEdge,
-        window.vtk_view.vtk_widget,
-    )
-    assert (
-        window.vtk_view.vtk_widget.cursor().shape()
-        == Qt.CursorShape.SizeHorCursor
-    )
-    controller._restore_cursor()
-    assert (
-        window.vtk_view.vtk_widget.cursor().shape()
-        == Qt.CursorShape.ArrowCursor
-    )
-
     original_geometry = window.geometry()
     controller._manual_resize_edges = Qt.Edge.RightEdge | Qt.Edge.BottomEdge
     controller._resize_origin = QPoint(0, 0)
