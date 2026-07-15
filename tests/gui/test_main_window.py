@@ -212,6 +212,7 @@ def test_vtk_view_maps_boundary_metadata_to_cell_colors(qtbot) -> None:
         units,
     )
     assert (float(factor), float(units)) == (-1.0, -1.0)
+    assert view.selection_actor.GetProperty().GetLineWidth() == pytest.approx(1.5)
     assert view.selection_actor.GetProperty().GetRenderLinesAsTubes()
     assert view.interactor.GetInteractorStyle().GetClassName() == (
         "vtkInteractorStyleTrackballCamera"

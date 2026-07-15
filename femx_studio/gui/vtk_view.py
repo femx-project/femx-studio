@@ -110,7 +110,7 @@ class VtkSurfaceView(QWidget):
         self.selection_actor = vtkActor()
         self.selection_actor.SetMapper(self.selection_mapper)
         self.selection_actor.GetProperty().SetColor(0.68, 0.48, 1.0)
-        self.selection_actor.GetProperty().SetLineWidth(3.0)
+        self.selection_actor.GetProperty().SetLineWidth(1.5)
         self.selection_actor.GetProperty().RenderLinesAsTubesOn()
         self.selection_actor.GetProperty().LightingOff()
         self.selection_actor.SetVisibility(False)
