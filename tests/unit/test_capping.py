@@ -27,6 +27,8 @@ def test_caps_both_open_ends_with_separate_boundaries() -> None:
     assert original.num_triangles == 48
     assert len(detect_openings(original)) == 2
     assert result.created_boundary_ids == (1, 2)
+    assert result.surface.boundaries[1].color == pytest.approx((0.66, 0.42, 0.50))
+    assert result.surface.boundaries[2].color == pytest.approx((0.36, 0.54, 0.70))
     assert set(result.cap_triangle_counts) == {1, 2}
     assert all(count > 22 for count in result.cap_triangle_counts.values())
     assert result.surface.num_points > original.num_points
