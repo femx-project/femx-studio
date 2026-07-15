@@ -20,7 +20,6 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
-    QDoubleSpinBox,
     QFileDialog,
     QHBoxLayout,
     QLabel,
@@ -33,7 +32,6 @@ from PySide6.QtWidgets import (
     QSplitter,
     QStackedWidget,
     QTabBar,
-    QToolBar,
     QToolButton,
     QTreeWidget,
     QTreeWidgetItem,
@@ -45,6 +43,7 @@ from femx_studio.gui.panels import (
     BoundaryPanel,
     CutPanel,
     ImportPanel,
+    MeshDisplayPanel,
     MeshingPanel,
     OpeningsPanel,
     RemeshPanel,
@@ -136,6 +135,7 @@ class MainWindow(QMainWindow):
         self.cut_panel = CutPanel()
         self.openings_panel = OpeningsPanel()
         self.boundary_panel = BoundaryPanel()
+        self.mesh_display_panel = MeshDisplayPanel()
         self.remesh_panel = RemeshPanel()
         self.meshing_panel = MeshingPanel()
         self.vtk_view = VtkSurfaceView()
@@ -145,6 +145,7 @@ class MainWindow(QMainWindow):
             self.cut_panel,
             self.openings_panel,
             self.boundary_panel,
+            self.mesh_display_panel,
             self.remesh_panel,
             self.meshing_panel,
         ):
@@ -258,7 +259,14 @@ class MainWindow(QMainWindow):
 
         page_definitions = (
             ("Geometry", (self.import_panel, self.cut_panel, self.openings_panel)),
-            ("Surface Mesh", (self.validation_panel, self.remesh_panel)),
+            (
+                "Surface Mesh",
+                (
+                    self.mesh_display_panel,
+                    self.validation_panel,
+                    self.remesh_panel,
+                ),
+            ),
             ("Boundaries", (self.boundary_panel,)),
             ("Volume Mesh", (self.meshing_panel,)),
         )
@@ -588,25 +596,6 @@ class MainWindow(QMainWindow):
         )
         self.mesh_edges_action.toggled.connect(self._set_mesh_edges_visible)
 
-        self.mesh_edge_width_label = QLabel("Edge width")
-        self.mesh_edge_width_label.setObjectName("meshEdgeWidthLabel")
-        self.mesh_edge_width_label.setEnabled(False)
-        self.mesh_edge_width_spin = QDoubleSpinBox()
-        self.mesh_edge_width_spin.setObjectName("meshEdgeWidthSpin")
-        self.mesh_edge_width_spin.setDecimals(1)
-        self.mesh_edge_width_spin.setRange(0.1, 5.0)
-        self.mesh_edge_width_spin.setSingleStep(0.1)
-        self.mesh_edge_width_spin.setValue(1.0)
-        self.mesh_edge_width_spin.setSuffix(" px")
-        self.mesh_edge_width_spin.setToolTip(
-            "Use a thinner line when dense mesh edges overlap"
-        )
-        self.mesh_edge_width_spin.setFixedWidth(88)
-        self.mesh_edge_width_spin.setEnabled(False)
-        self.mesh_edge_width_spin.valueChanged.connect(
-            self.vtk_view.set_mesh_edge_width
-        )
-
         exit_action = QAction("Exit", self)
         exit_action.setShortcut(QKeySequence.StandardKey.Quit)
         exit_action.triggered.connect(self.close)
@@ -619,17 +608,6 @@ class MainWindow(QMainWindow):
         view_menu = self.app_menu_bar.addMenu("View")
         view_menu.addAction(self.fit_action)
         view_menu.addAction(self.mesh_edges_action)
-
-        toolbar = QToolBar("Main", self)
-        toolbar.setObjectName("mainToolBar")
-        toolbar.setMovable(False)
-        toolbar.addAction(self.open_action)
-        toolbar.addAction(self.fit_action)
-        toolbar.addSeparator()
-        toolbar.addAction(self.mesh_edges_action)
-        toolbar.addWidget(self.mesh_edge_width_label)
-        toolbar.addWidget(self.mesh_edge_width_spin)
-        self.addToolBar(toolbar)
 
         self.import_panel.browse_requested.connect(self._choose_surface)
         self.import_panel.import_requested.connect(self.load_surface)
@@ -644,13 +622,18 @@ class MainWindow(QMainWindow):
         self.remesh_panel.undo_requested.connect(self.undo_surface_remesh)
         self.meshing_panel.browse_requested.connect(self._choose_mesh_output)
         self.meshing_panel.generate_requested.connect(self.generate_volume_mesh)
+        self.mesh_display_panel.edges_visible_changed.connect(
+            self.mesh_edges_action.setChecked
+        )
+        self.mesh_display_panel.edge_width_changed.connect(
+            self.vtk_view.set_mesh_edge_width
+        )
 
     def _set_mesh_edges_visible(self, visible: bool) -> None:
-        """Apply the mesh-edge overlay state to the view and width control."""
+        """Synchronize mesh-edge visibility across the menu and inspector."""
 
         self.vtk_view.set_mesh_edges_visible(visible)
-        self.mesh_edge_width_label.setEnabled(visible)
-        self.mesh_edge_width_spin.setEnabled(visible)
+        self.mesh_display_panel.set_edges_visible(visible)
 
     def _connect_session(self) -> None:
         self.session.source_changed.connect(self.import_panel.set_source_path)

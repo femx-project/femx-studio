@@ -197,6 +197,7 @@ QWidget#validationPanel,
 QWidget#cutPanel,
 QWidget#openingsPanel,
 QWidget#boundaryPanel,
+QWidget#meshDisplayPanel,
 QWidget#remeshPanel,
 QWidget#meshingPanel {
     background-color: #22262b;
@@ -266,6 +267,28 @@ QComboBox QAbstractItemView {
     color: #f1f3f5;
     border: 1px solid #414852;
     selection-background-color: #536bd6;
+}
+
+QCheckBox {
+    spacing: 6px;
+    color: #e2e5e9;
+}
+
+QCheckBox::indicator {
+    width: 13px;
+    height: 13px;
+    background-color: #15191e;
+    border: 1px solid #555d68;
+    border-radius: 3px;
+}
+
+QCheckBox::indicator:hover {
+    border-color: #8b949f;
+}
+
+QCheckBox::indicator:checked {
+    background-color: #c9cdd2;
+    border-color: #eef0f2;
 }
 
 QPushButton {

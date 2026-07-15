@@ -3,6 +3,7 @@
 from .boundary_panel import BoundaryPanel
 from .cut_panel import CutPanel
 from .import_panel import ImportPanel
+from .mesh_display_panel import MeshDisplayPanel
 from .meshing_panel import MeshingPanel
 from .openings_panel import OpeningsPanel
 from .remesh_panel import RemeshPanel
@@ -12,6 +13,7 @@ __all__ = [
     "BoundaryPanel",
     "CutPanel",
     "ImportPanel",
+    "MeshDisplayPanel",
     "MeshingPanel",
     "OpeningsPanel",
     "RemeshPanel",

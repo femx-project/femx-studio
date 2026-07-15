@@ -19,8 +19,8 @@ Caps are locally remeshed with fixed rim edges and interior triangles sized to
 match the adjacent surface mesh. The complete prepared surface can then be
 remeshed at an automatic or user-selected target edge size; wall and cap
 boundary labels are retained, and the operation can be undone.
-The View toolbar can overlay triangle edges on the shaded surface and adjust
-their display width for dense or coarse meshes.
+The View menu can overlay triangle edges on the shaded surface, while the
+Surface Mesh display properties adjust their width for dense or coarse meshes.
 The workspace separates Model and Mesh workflows across the top while keeping
 project data in a shared hierarchy on the left, a central 3D view, and
 contextual properties on the right. The project hierarchy tracks the source

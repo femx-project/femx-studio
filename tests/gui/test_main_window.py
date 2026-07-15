@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QCursor, QGuiApplication
-from PySide6.QtWidgets import QApplication, QFileDialog, QToolButton
+from PySide6.QtWidgets import QApplication, QFileDialog, QToolBar, QToolButton
 from vtk import vtkCutter, vtkPLYWriter, vtkSTLWriter
 from vtkmodules.vtkCommonCore import reference
 from vtk.util.numpy_support import vtk_to_numpy
@@ -305,21 +305,28 @@ def test_main_window_controls_mesh_edge_overlay(qtbot) -> None:
     window = MainWindow()
     qtbot.addWidget(window)
 
+    assert window.findChild(QToolBar, "mainToolBar") is None
     assert window.mesh_edges_action.isCheckable()
     assert not window.mesh_edges_action.isChecked()
-    assert not window.mesh_edge_width_spin.isEnabled()
-    assert window.mesh_edge_width_spin.minimum() == pytest.approx(0.1)
+    assert not window.mesh_display_panel.edges_checkbox.isChecked()
+    assert not window.mesh_display_panel.edge_width_spin.isEnabled()
+    assert window.mesh_display_panel.edge_width_spin.minimum() == pytest.approx(0.1)
+    assert window.properties_stack.widget(1).widget().isAncestorOf(
+        window.mesh_display_panel
+    )
 
     window.mesh_edges_action.trigger()
     assert window.mesh_edges_action.isChecked()
     assert window.vtk_view.actor.GetProperty().GetEdgeVisibility()
-    assert window.mesh_edge_width_spin.isEnabled()
-    window.mesh_edge_width_spin.setValue(0.3)
+    assert window.mesh_display_panel.edges_checkbox.isChecked()
+    assert window.mesh_display_panel.edge_width_spin.isEnabled()
+    window.mesh_display_panel.edge_width_spin.setValue(0.3)
     assert window.vtk_view.actor.GetProperty().GetLineWidth() == pytest.approx(0.3)
 
-    window.mesh_edges_action.trigger()
+    window.mesh_display_panel.edges_checkbox.click()
+    assert not window.mesh_edges_action.isChecked()
     assert not window.vtk_view.actor.GetProperty().GetEdgeVisibility()
-    assert not window.mesh_edge_width_spin.isEnabled()
+    assert not window.mesh_display_panel.edge_width_spin.isEnabled()
 
 
 def test_vtk_view_previews_flips_and_cancels_plane_cut(qtbot) -> None:
