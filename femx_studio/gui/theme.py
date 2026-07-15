@@ -40,9 +40,69 @@ QSplitter#mainSplitter {
     border: 1px solid #000000;
 }
 
-QWidget#workflowTools,
-QScrollArea#workflowScrollArea {
-    background-color: #101214;
+QWidget#projectPane {
+    background-color: #0d0f12;
+    border-right: 1px solid #20252c;
+}
+
+QWidget#propertiesPane {
+    background-color: #14171b;
+    border-left: 1px solid #20252c;
+}
+
+QWidget#propertiesHeading {
+    background-color: #101318;
+    border-bottom: 1px solid #303641;
+}
+
+QLabel#projectPaneTitle,
+QLabel#propertiesPaneTitle {
+    color: #798493;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 1px;
+}
+
+QLabel#propertiesPageTitle {
+    color: #f2f5f8;
+    font-size: 15px;
+    font-weight: 600;
+}
+
+QTreeWidget#projectTree {
+    background-color: transparent;
+    color: #cbd1d9;
+    border: 0;
+    outline: 0;
+    padding: 2px 0;
+}
+
+QTreeWidget#projectTree::item {
+    height: 34px;
+    padding: 2px 9px;
+    border: 1px solid transparent;
+    border-radius: 5px;
+}
+
+QTreeWidget#projectTree::item:hover {
+    background-color: #202631;
+    color: #edf7ff;
+    border-color: #303a49;
+}
+
+QTreeWidget#projectTree::item:selected {
+    background: qlineargradient(
+        x1: 0, y1: 0, x2: 1, y2: 0,
+        stop: 0 #18384c, stop: 0.55 #263b67, stop: 1 #46346c
+    );
+    color: #ffffff;
+    border-color: #5fcff7;
+}
+
+QStackedWidget#propertiesStack,
+QWidget#propertyPage,
+QScrollArea#propertiesScrollArea {
+    background-color: #14171b;
 }
 
 QWidget#importPanel,

@@ -28,8 +28,11 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QScrollArea,
     QSplitter,
+    QStackedWidget,
     QToolBar,
     QToolButton,
+    QTreeWidget,
+    QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -169,36 +172,113 @@ class MainWindow(QMainWindow):
         self.move(available.center() - self.rect().center())
 
     def _build_central_widget(self) -> None:
-        tools = QWidget()
-        tools.setObjectName("workflowTools")
-        tools.setMinimumWidth(300)
-        tools.setMaximumWidth(440)
-        tools_layout = QVBoxLayout(tools)
-        tools_layout.addWidget(self.import_panel)
-        tools_layout.addWidget(self.validation_panel)
-        tools_layout.addWidget(self.cut_panel)
-        tools_layout.addWidget(self.openings_panel)
-        tools_layout.addWidget(self.boundary_panel)
-        tools_layout.addWidget(self.remesh_panel)
-        tools_layout.addWidget(self.meshing_panel)
-        tools_layout.addStretch(1)
+        self.project_pane = QWidget()
+        self.project_pane.setObjectName("projectPane")
+        self.project_pane.setMinimumWidth(170)
+        self.project_pane.setMaximumWidth(250)
+        project_layout = QVBoxLayout(self.project_pane)
+        project_layout.setContentsMargins(10, 12, 10, 10)
+        project_layout.setSpacing(8)
 
-        scroll_area = QScrollArea()
-        scroll_area.setObjectName("workflowScrollArea")
-        scroll_area.setWidgetResizable(True)
-        scroll_area.setFrameShape(QScrollArea.Shape.NoFrame)
-        scroll_area.setWidget(tools)
+        project_title = QLabel("PROJECT")
+        project_title.setObjectName("projectPaneTitle")
+        self.project_tree = QTreeWidget()
+        self.project_tree.setObjectName("projectTree")
+        self.project_tree.setHeaderHidden(True)
+        self.project_tree.setRootIsDecorated(False)
+        self.project_tree.setIndentation(0)
+        self.project_tree.setUniformRowHeights(True)
+        project_layout.addWidget(project_title)
+        project_layout.addWidget(self.project_tree, 1)
+
+        self.properties_pane = QWidget()
+        self.properties_pane.setObjectName("propertiesPane")
+        self.properties_pane.setMinimumWidth(300)
+        self.properties_pane.setMaximumWidth(480)
+        properties_layout = QVBoxLayout(self.properties_pane)
+        properties_layout.setContentsMargins(0, 0, 0, 0)
+        properties_layout.setSpacing(0)
+
+        properties_heading = QWidget()
+        properties_heading.setObjectName("propertiesHeading")
+        heading_layout = QVBoxLayout(properties_heading)
+        heading_layout.setContentsMargins(12, 8, 12, 8)
+        heading_layout.setSpacing(1)
+        heading_label = QLabel("PROPERTIES")
+        heading_label.setObjectName("propertiesPaneTitle")
+        self.properties_page_title = QLabel()
+        self.properties_page_title.setObjectName("propertiesPageTitle")
+        heading_layout.addWidget(heading_label)
+        heading_layout.addWidget(self.properties_page_title)
+
+        self.properties_stack = QStackedWidget()
+        self.properties_stack.setObjectName("propertiesStack")
+        properties_layout.addWidget(properties_heading)
+        properties_layout.addWidget(self.properties_stack, 1)
+
+        page_definitions = (
+            ("Geometry", (self.import_panel, self.cut_panel, self.openings_panel)),
+            ("Surface Mesh", (self.validation_panel, self.remesh_panel)),
+            ("Boundaries", (self.boundary_panel,)),
+            ("Volume Mesh", (self.meshing_panel,)),
+        )
+        for page_index, (title, panels) in enumerate(page_definitions):
+            self.properties_stack.addWidget(self._property_page(panels))
+            item = QTreeWidgetItem((title,))
+            item.setData(0, Qt.ItemDataRole.UserRole, page_index)
+            self.project_tree.addTopLevelItem(item)
+
+        self.project_tree.currentItemChanged.connect(self._show_property_page)
+        self.project_tree.setCurrentItem(self.project_tree.topLevelItem(0))
 
         self.main_splitter = QSplitter(Qt.Orientation.Horizontal)
         self.main_splitter.setObjectName("mainSplitter")
         self.main_splitter.setHandleWidth(3)
         self.main_splitter.setOpaqueResize(True)
-        self.main_splitter.addWidget(scroll_area)
+        self.main_splitter.addWidget(self.project_pane)
         self.main_splitter.addWidget(self.vtk_view)
+        self.main_splitter.addWidget(self.properties_pane)
         self.main_splitter.setStretchFactor(0, 0)
         self.main_splitter.setStretchFactor(1, 1)
-        self.main_splitter.setSizes((340, 860))
+        self.main_splitter.setStretchFactor(2, 0)
+        for index in range(3):
+            self.main_splitter.setCollapsible(index, False)
+        self.main_splitter.setSizes((210, 650, 340))
         self.setCentralWidget(self.main_splitter)
+
+    def _property_page(self, panels: tuple[QWidget, ...]) -> QScrollArea:
+        """Wrap one group of existing controls in a scrollable property page."""
+
+        page = QWidget()
+        page.setObjectName("propertyPage")
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(10, 10, 10, 10)
+        layout.setSpacing(10)
+        for panel in panels:
+            layout.addWidget(panel)
+        layout.addStretch(1)
+
+        scroll_area = QScrollArea()
+        scroll_area.setObjectName("propertiesScrollArea")
+        scroll_area.setWidgetResizable(True)
+        scroll_area.setFrameShape(QScrollArea.Shape.NoFrame)
+        scroll_area.setWidget(page)
+        return scroll_area
+
+    def _show_property_page(
+        self,
+        current: QTreeWidgetItem | None,
+        _previous: QTreeWidgetItem | None,
+    ) -> None:
+        """Show the property page represented by the selected project item."""
+
+        if current is None:
+            return
+        page_index = current.data(0, Qt.ItemDataRole.UserRole)
+        if not isinstance(page_index, int):
+            return
+        self.properties_stack.setCurrentIndex(page_index)
+        self.properties_page_title.setText(current.text(0))
 
     def _build_actions(self) -> None:
         self.open_action = QAction("Open Surface…", self)

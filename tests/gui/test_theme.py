@@ -20,6 +20,8 @@ def test_dark_theme_sets_fusion_palette_and_widget_styles(qapp) -> None:
         assert "QWidget#windowTitleBar" in qapp.styleSheet()
         assert "QPushButton#windowCloseButton:hover" in qapp.styleSheet()
         assert "QSplitter#mainSplitter::handle" in qapp.styleSheet()
+        assert "QTreeWidget#projectTree::item:selected" in qapp.styleSheet()
+        assert "QWidget#propertiesPane" in qapp.styleSheet()
         assert "border-radius: 10px" in qapp.styleSheet()
         assert qapp.styleSheet() == DARK_STYLE_SHEET
     finally:

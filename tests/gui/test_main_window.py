@@ -98,6 +98,26 @@ def test_main_window_uses_black_client_title_bar(qtbot) -> None:
     assert window.mask().contains(window.rect().center())
     assert window.main_splitter.handleWidth() == 3
     assert window.main_splitter.opaqueResize()
+    assert window.main_splitter.count() == 3
+    assert window.main_splitter.widget(0) is window.project_pane
+    assert window.main_splitter.widget(1) is window.vtk_view
+    assert window.main_splitter.widget(2) is window.properties_pane
+    assert [
+        window.project_tree.topLevelItem(index).text(0)
+        for index in range(window.project_tree.topLevelItemCount())
+    ] == ["Geometry", "Surface Mesh", "Boundaries", "Volume Mesh"]
+    assert window.properties_stack.count() == 4
+    assert window.properties_stack.currentIndex() == 0
+    assert window.properties_page_title.text() == "Geometry"
+    assert window.properties_stack.widget(0).widget().isAncestorOf(
+        window.import_panel
+    )
+    window.project_tree.setCurrentItem(window.project_tree.topLevelItem(2))
+    assert window.properties_stack.currentIndex() == 2
+    assert window.properties_page_title.text() == "Boundaries"
+    assert window.properties_stack.widget(2).widget().isAncestorOf(
+        window.boundary_panel
+    )
 
     controller = window.window_frame_controller
     resize_points = {

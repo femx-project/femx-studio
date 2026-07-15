@@ -21,6 +21,8 @@ remeshed at an automatic or user-selected target edge size; wall and cap
 boundary labels are retained, and the operation can be undone.
 The View toolbar can overlay triangle edges on the shaded surface and adjust
 their display width for dense or coarse meshes.
+The workspace uses a project tree, central 3D view, and contextual property
+pages for geometry, surface mesh, boundaries, and volume mesh operations.
 Once validation passes, the GUI can generate a labeled Gmsh tetrahedral mesh
 with an automatic or user-selected target element size.
 
