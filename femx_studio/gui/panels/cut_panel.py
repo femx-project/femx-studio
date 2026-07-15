@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -42,6 +43,10 @@ class CutPanel(QWidget):
 
         self.start_button = QPushButton("◇  Plane Cut")
         self.start_button.setObjectName("planeCutToolButton")
+        self.start_button.setSizePolicy(
+            QSizePolicy.Policy.Maximum,
+            QSizePolicy.Policy.Fixed,
+        )
         self.start_button.setEnabled(False)
         self.start_button.clicked.connect(self.start_requested)
         idle_layout.addWidget(idle_title)
@@ -54,8 +59,6 @@ class CutPanel(QWidget):
         editor_layout.setContentsMargins(0, 0, 0, 0)
         editor_layout.setSpacing(6)
 
-        editor_title = QLabel("Cut Plane")
-        editor_title.setObjectName("panelTitle")
         self.editor_status = QLabel("Drag or rotate the plane in the 3D view")
         self.editor_status.setObjectName("cutStatus")
         self.editor_status.setWordWrap(True)
@@ -65,9 +68,17 @@ class CutPanel(QWidget):
         self.normal_side_button = QPushButton("Normal")
         self.normal_side_button.setObjectName("normalCutSideButton")
         self.normal_side_button.setCheckable(True)
+        self.normal_side_button.setSizePolicy(
+            QSizePolicy.Policy.Maximum,
+            QSizePolicy.Policy.Fixed,
+        )
         self.opposite_side_button = QPushButton("Opposite")
         self.opposite_side_button.setObjectName("oppositeCutSideButton")
         self.opposite_side_button.setCheckable(True)
+        self.opposite_side_button.setSizePolicy(
+            QSizePolicy.Policy.Maximum,
+            QSizePolicy.Policy.Fixed,
+        )
         self.side_group = QButtonGroup(self)
         self.side_group.setExclusive(True)
         self.side_group.addButton(self.normal_side_button, 1)
@@ -77,25 +88,34 @@ class CutPanel(QWidget):
 
         side_buttons = QHBoxLayout()
         side_buttons.setContentsMargins(0, 0, 0, 0)
-        side_buttons.setSpacing(0)
+        side_buttons.setSpacing(7)
         side_buttons.addWidget(self.normal_side_button)
         side_buttons.addWidget(self.opposite_side_button)
+        side_buttons.addStretch(1)
 
         self.apply_button = QPushButton("Apply Cut")
         self.apply_button.setObjectName("applyPlaneCutButton")
+        self.apply_button.setSizePolicy(
+            QSizePolicy.Policy.Maximum,
+            QSizePolicy.Policy.Fixed,
+        )
         self.apply_button.clicked.connect(self.apply_requested)
 
         self.cancel_button = QPushButton("Cancel")
         self.cancel_button.setObjectName("cancelPlaneCutButton")
+        self.cancel_button.setSizePolicy(
+            QSizePolicy.Policy.Maximum,
+            QSizePolicy.Policy.Fixed,
+        )
         self.cancel_button.clicked.connect(self.cancel_requested)
 
         action_buttons = QHBoxLayout()
         action_buttons.setContentsMargins(0, 0, 0, 0)
-        action_buttons.setSpacing(6)
+        action_buttons.setSpacing(7)
+        action_buttons.addStretch(1)
         action_buttons.addWidget(self.cancel_button)
         action_buttons.addWidget(self.apply_button)
 
-        editor_layout.addWidget(editor_title)
         editor_layout.addWidget(self.editor_status)
         editor_layout.addWidget(side_label)
         editor_layout.addLayout(side_buttons)
@@ -103,16 +123,12 @@ class CutPanel(QWidget):
 
         layout = QVBoxLayout(self)
         layout.addWidget(self.idle_widget)
-        layout.addWidget(self.editor_widget)
-        self.editor_widget.setVisible(False)
 
     def set_surface_available(self, _surface: object) -> None:
         self._surface_available = True
         self.set_active(False)
 
     def set_active(self, active: bool) -> None:
-        self.idle_widget.setVisible(not active)
-        self.editor_widget.setVisible(active)
         self.start_button.setEnabled(self._surface_available and not active)
         if not active:
             self.status_value.setText(

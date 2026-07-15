@@ -147,11 +147,14 @@ def test_main_window_uses_black_client_title_bar(qtbot) -> None:
         window.mesh_item.child(index).text(0)
         for index in range(window.mesh_item.childCount())
     ] == ["Surface Mesh", "Volume Mesh"]
-    assert window.properties_stack.count() == 4
+    assert window.properties_stack.count() == 5
     assert window.properties_stack.currentIndex() == 0
     assert window.properties_page_title.text() == "Geometry"
     assert window.properties_stack.widget(0).widget().isAncestorOf(
         window.import_panel
+    )
+    assert window.properties_stack.widget(4).widget().isAncestorOf(
+        window.cut_panel.editor_widget
     )
     window.project_tree.setCurrentItem(window.boundaries_item)
     assert window.properties_stack.currentIndex() == 2
@@ -501,14 +504,17 @@ def test_plane_cut_workflow_applies_caps_and_undoes(qtbot, tmp_path: Path) -> No
     qtbot.addWidget(window)
     assert window.load_surface(str(path), "mm")
     original = window.session.surface
-    assert not window.cut_panel.idle_widget.isHidden()
-    assert window.cut_panel.editor_widget.isHidden()
+    assert window.properties_stack.currentIndex() == 0
     assert window.cut_panel.start_button.isEnabled()
+    assert window.project_tree.isEnabled()
+    assert window.workspace_tabs.isEnabled()
 
     assert window.start_plane_cut()
     assert window.vtk_view.cut_active
-    assert window.cut_panel.idle_widget.isHidden()
-    assert not window.cut_panel.editor_widget.isHidden()
+    assert window.properties_stack.currentIndex() == 4
+    assert window.properties_page_title.text() == "Geometry › Cut Plane"
+    assert not window.project_tree.isEnabled()
+    assert not window.workspace_tabs.isEnabled()
     assert window.cut_panel.normal_side_button.isChecked()
     assert not window.cut_panel.opposite_side_button.isChecked()
     assert not window.undo_cut_action.isEnabled()
@@ -521,8 +527,10 @@ def test_plane_cut_workflow_applies_caps_and_undoes(qtbot, tmp_path: Path) -> No
     assert window.apply_plane_cut()
 
     assert not window.vtk_view.cut_active
-    assert not window.cut_panel.idle_widget.isHidden()
-    assert window.cut_panel.editor_widget.isHidden()
+    assert window.properties_stack.currentIndex() == 0
+    assert window.properties_page_title.text() == path.name
+    assert window.project_tree.isEnabled()
+    assert window.workspace_tabs.isEnabled()
     assert window.session.surface is not original
     assert len(window.session.openings) == 1
     assert window.openings_panel.cap_all_button.isEnabled()
@@ -532,6 +540,9 @@ def test_plane_cut_workflow_applies_caps_and_undoes(qtbot, tmp_path: Path) -> No
     assert window.start_plane_cut()
     assert not window.undo_cut_action.isEnabled()
     window.cancel_plane_cut()
+    assert window.properties_stack.currentIndex() == 0
+    assert window.project_tree.isEnabled()
+    assert window.workspace_tabs.isEnabled()
     assert window.undo_cut_action.isEnabled()
 
     assert window.cap_openings()

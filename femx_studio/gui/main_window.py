@@ -68,6 +68,7 @@ _GEOMETRY_PAGE = 0
 _SURFACE_MESH_PAGE = 1
 _BOUNDARIES_PAGE = 2
 _VOLUME_MESH_PAGE = 3
+_CUT_PLANE_PAGE = 4
 
 _MODEL_WORKSPACE = 0
 _MESH_WORKSPACE = 1
@@ -337,6 +338,9 @@ class MainWindow(QMainWindow):
         )
         for _title, panels in page_definitions:
             self.properties_stack.addWidget(self._property_page(panels))
+        self.properties_stack.addWidget(
+            self._property_page((self.cut_panel.editor_widget,))
+        )
 
         self.project_root_item = QTreeWidgetItem(("Untitled",))
         root_font = self.project_root_item.font(0)
@@ -534,6 +538,18 @@ class MainWindow(QMainWindow):
             self.boundary_panel.select_boundary(boundary_id)
         elif self.boundary_panel.selected_boundary_id is not None:
             self.boundary_panel.select_boundary(None)
+
+    def _set_cut_task_active(self, active: bool) -> None:
+        """Enter or leave the dedicated Cut Plane property page."""
+
+        self.cut_panel.set_active(active)
+        self.project_tree.setEnabled(not active)
+        self.workspace_tabs.setEnabled(not active)
+        if active:
+            self.properties_stack.setCurrentIndex(_CUT_PLANE_PAGE)
+            self.properties_page_title.setText("Geometry › Cut Plane")
+            return
+        self._show_property_page(self.project_tree.currentItem(), None)
 
     def _sync_project_boundary_selection(self, boundary_id: object) -> None:
         """Keep table selections represented by the corresponding tree object."""
@@ -809,6 +825,9 @@ class MainWindow(QMainWindow):
     def load_surface(self, path: str, length_unit: str = "mm") -> bool:
         """Load a surface and report errors without terminating the GUI."""
 
+        if self.vtk_view.cut_active:
+            self.vtk_view.cancel_plane_cut()
+            self._set_cut_task_active(False)
         try:
             self.session.load_surface(path, length_unit)
         except Exception as error:  # GUI boundary: preserve the previous valid session
@@ -842,7 +861,7 @@ class MainWindow(QMainWindow):
             self._show_status_message("Could not start plane cut")
             QMessageBox.critical(self, "Could not start plane cut", str(error))
             return False
-        self.cut_panel.set_active(True)
+        self._set_cut_task_active(True)
         self.undo_cut_action.setEnabled(False)
         self._show_status_message("Drag or rotate the plane, then apply the cut")
         return True
@@ -871,14 +890,14 @@ class MainWindow(QMainWindow):
             self._show_status_message("Plane cut failed")
             QMessageBox.critical(self, "Could not apply plane cut", str(error))
             return False
-        self.cut_panel.set_active(False)
+        self._set_cut_task_active(False)
         return True
 
     def cancel_plane_cut(self) -> None:
         """Discard the current plane-cut preview."""
 
         self.vtk_view.cancel_plane_cut()
-        self.cut_panel.set_active(False)
+        self._set_cut_task_active(False)
         self.undo_cut_action.setEnabled(self._cut_undo_available)
         self._show_status_message("Plane cut canceled")
 
@@ -891,7 +910,7 @@ class MainWindow(QMainWindow):
             self._show_status_message("Could not undo plane cut")
             QMessageBox.critical(self, "Could not undo plane cut", str(error))
             return False
-        self.cut_panel.set_active(False)
+        self._set_cut_task_active(False)
         return True
 
     def cap_openings(self) -> bool:
