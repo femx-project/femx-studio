@@ -120,6 +120,19 @@ def test_main_window_uses_black_client_title_bar(qtbot) -> None:
     qtbot.mouseMove(window.vtk_view.vtk_widget, window.vtk_view.rect().center())
     assert QApplication.overrideCursor() is None
 
+    cursor_shapes = {
+        Qt.Edge.LeftEdge: Qt.CursorShape.SizeHorCursor,
+        Qt.Edge.TopEdge: Qt.CursorShape.SizeVerCursor,
+        Qt.Edge.TopEdge | Qt.Edge.LeftEdge: Qt.CursorShape.SizeFDiagCursor,
+        Qt.Edge.TopEdge | Qt.Edge.RightEdge: Qt.CursorShape.SizeBDiagCursor,
+    }
+    for edges, expected_shape in cursor_shapes.items():
+        controller._set_resize_cursor(edges, window)
+        assert window.cursor().shape() == expected_shape
+        assert QApplication.overrideCursor() is None
+    controller._restore_cursor()
+    assert window.cursor().shape() == Qt.CursorShape.ArrowCursor
+
     original_geometry = window.geometry()
     controller._manual_resize_edges = Qt.Edge.RightEdge | Qt.Edge.BottomEdge
     controller._resize_origin = QPoint(0, 0)
