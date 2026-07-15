@@ -17,6 +17,7 @@ QWidget {
 QMainWindow#mainWindow {
     background-color: #000000;
     border: 1px solid #000000;
+    border-radius: 10px;
 }
 
 QWidget#windowChrome,
@@ -297,6 +298,7 @@ QScrollArea {
 QFileDialog {
     background-color: #0d0f12;
     border: 1px solid #000000;
+    border-radius: 10px;
 }
 
 QFileDialog QToolButton {

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, QSize, Qt
+from PySide6.QtCore import QEvent, QPointF, QSize, Qt
 from PySide6.QtGui import (
     QAction,
     QColor,
@@ -12,7 +12,6 @@ from PySide6.QtGui import (
     QGuiApplication,
     QIcon,
     QKeySequence,
-    QMouseEvent,
     QPainter,
     QPen,
     QPixmap,
@@ -21,12 +20,9 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
-    QHBoxLayout,
-    QLabel,
     QMainWindow,
     QMenuBar,
     QMessageBox,
-    QPushButton,
     QScrollArea,
     QSplitter,
     QToolBar,
@@ -45,6 +41,11 @@ from femx_studio.gui.panels import (
 )
 from femx_studio.gui.session import StudioSession
 from femx_studio.gui.vtk_view import VtkSurfaceView
+from femx_studio.gui.window_frame import (
+    FramelessWindowController,
+    WindowTitleBar,
+    install_dialog_window_frame,
+)
 
 
 def _navigation_icon(direction: str) -> QIcon:
@@ -87,114 +88,9 @@ def _configure_file_dialog(dialog: QFileDialog) -> None:
         if button is not None:
             button.setIcon(icon)
             button.setIconSize(QSize(22, 22))
-
-
-class _WindowTitleBar(QWidget):
-    """Black client-side title bar for consistent cross-platform styling."""
-
-    def __init__(self, window: MainWindow) -> None:
-        super().__init__(window)
-        self.setObjectName("windowTitleBar")
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
-        self.setFixedHeight(34)
-        self._window = window
-        self._drag_offset: QPoint | None = None
-
-        self.title_label = QLabel(window.windowTitle())
-        self.title_label.setObjectName("windowTitleLabel")
-        self.title_label.setAttribute(
-            Qt.WidgetAttribute.WA_TransparentForMouseEvents,
-        )
-
-        self.minimize_button = self._control_button(
-            "windowMinimizeButton",
-            "−",
-            "Minimize",
-        )
-        self.maximize_button = self._control_button(
-            "windowMaximizeButton",
-            "□",
-            "Maximize",
-        )
-        self.close_button = self._control_button(
-            "windowCloseButton",
-            "×",
-            "Close",
-        )
-        self.minimize_button.clicked.connect(window.showMinimized)
-        self.maximize_button.clicked.connect(self.toggle_maximized)
-        self.close_button.clicked.connect(window.close)
-        window.windowTitleChanged.connect(self.title_label.setText)
-
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(10, 0, 0, 0)
-        layout.setSpacing(0)
-        layout.addWidget(self.title_label, 1)
-        layout.addWidget(self.minimize_button)
-        layout.addWidget(self.maximize_button)
-        layout.addWidget(self.close_button)
-
-    def _control_button(
-        self,
-        object_name: str,
-        text: str,
-        tool_tip: str,
-    ) -> QPushButton:
-        button = QPushButton(text)
-        button.setObjectName(object_name)
-        button.setToolTip(tool_tip)
-        button.setFixedSize(44, 34)
-        button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        return button
-
-    def update_maximize_button(self) -> None:
-        maximized = self._window.isMaximized()
-        self.maximize_button.setText("❐" if maximized else "□")
-        self.maximize_button.setToolTip("Restore" if maximized else "Maximize")
-
-    def toggle_maximized(self) -> None:
-        if self._window.isMaximized():
-            self._window.setWindowState(
-                self._window.windowState() & ~Qt.WindowState.WindowMaximized
-            )
-        else:
-            self._window.setWindowState(
-                self._window.windowState() | Qt.WindowState.WindowMaximized
-            )
-        self.update_maximize_button()
-
-    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
-        if event.button() == Qt.MouseButton.LeftButton:
-            handle = self._window.windowHandle()
-            if handle is not None and handle.startSystemMove():
-                event.accept()
-                return
-            self._drag_offset = event.globalPosition().toPoint() - self._window.pos()
-            event.accept()
-            return
-        super().mousePressEvent(event)
-
-    def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802
-        if (
-            self._drag_offset is not None
-            and event.buttons() & Qt.MouseButton.LeftButton
-            and not self._window.isMaximized()
-        ):
-            self._window.move(event.globalPosition().toPoint() - self._drag_offset)
-            event.accept()
-            return
-        super().mouseMoveEvent(event)
-
-    def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802
-        self._drag_offset = None
-        super().mouseReleaseEvent(event)
-
-    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:  # noqa: N802
-        if event.button() == Qt.MouseButton.LeftButton:
-            self.toggle_maximized()
-            event.accept()
-            return
-        super().mouseDoubleClickEvent(event)
+    dialog.window_title_bar, dialog.window_frame_controller = (
+        install_dialog_window_frame(dialog)
+    )
 
 
 class MainWindow(QMainWindow):
@@ -204,7 +100,6 @@ class MainWindow(QMainWindow):
         super().__init__(parent)
         self.setObjectName("mainWindow")
         self.setWindowTitle("femx-studio — Surface Preprocessing")
-        self.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
         self.setCursor(Qt.CursorShape.ArrowCursor)
         self._set_initial_window_geometry()
         self._build_window_chrome()
@@ -232,6 +127,7 @@ class MainWindow(QMainWindow):
         self._connect_session()
         self.statusBar().showMessage("Ready")
         self.statusBar().setSizeGripEnabled(True)
+        self.window_frame_controller = FramelessWindowController(self)
 
     def _build_window_chrome(self) -> None:
         """Create the black title bar and retain a standard application menu."""
@@ -243,7 +139,7 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        self.window_title_bar = _WindowTitleBar(self)
+        self.window_title_bar = WindowTitleBar(self)
         self.app_menu_bar = QMenuBar(chrome)
         layout.addWidget(self.window_title_bar)
         layout.addWidget(self.app_menu_bar)
@@ -374,9 +270,11 @@ class MainWindow(QMainWindow):
         dialog.setFileMode(QFileDialog.FileMode.ExistingFile)
         dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptOpen)
         _configure_file_dialog(dialog)
-        if dialog.exec() != QDialog.DialogCode.Accepted:
+        accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        selected_files = dialog.selectedFiles() if accepted else []
+        dialog.deleteLater()
+        if not accepted:
             return
-        selected_files = dialog.selectedFiles()
         path = selected_files[0] if selected_files else ""
         if path:
             self.import_panel.set_source_path(path)
@@ -400,9 +298,11 @@ class MainWindow(QMainWindow):
         dialog.setFileMode(QFileDialog.FileMode.AnyFile)
         dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
         _configure_file_dialog(dialog)
-        if dialog.exec() != QDialog.DialogCode.Accepted:
+        accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        selected_files = dialog.selectedFiles() if accepted else []
+        dialog.deleteLater()
+        if not accepted:
             return
-        selected_files = dialog.selectedFiles()
         path = selected_files[0] if selected_files else ""
         if path:
             output = Path(path)

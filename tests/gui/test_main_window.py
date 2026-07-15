@@ -4,7 +4,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QCursor, QGuiApplication
 from PySide6.QtWidgets import QFileDialog, QToolButton
 from vtk import vtkCutter, vtkPLYWriter, vtkSTLWriter
@@ -88,13 +88,43 @@ def test_main_window_uses_black_client_title_bar(qtbot) -> None:
         "File",
         "View",
     ]
+    assert not window.mask().contains(QPoint(0, 0))
+    assert window.mask().contains(window.rect().center())
+
+    controller = window.window_frame_controller
+    resize_points = {
+        QPoint(1, 1): Qt.Edge.TopEdge | Qt.Edge.LeftEdge,
+        QPoint(window.width() // 2, 1): Qt.Edge.TopEdge,
+        QPoint(window.width() - 2, 1): Qt.Edge.TopEdge | Qt.Edge.RightEdge,
+        QPoint(1, window.height() // 2): Qt.Edge.LeftEdge,
+        QPoint(window.width() - 2, window.height() // 2): Qt.Edge.RightEdge,
+        QPoint(1, window.height() - 2): Qt.Edge.BottomEdge | Qt.Edge.LeftEdge,
+        QPoint(window.width() // 2, window.height() - 2): Qt.Edge.BottomEdge,
+        QPoint(window.width() - 2, window.height() - 2): (
+            Qt.Edge.BottomEdge | Qt.Edge.RightEdge
+        ),
+    }
+    for position, expected_edges in resize_points.items():
+        assert controller.edges_at(window.mapToGlobal(position)) == expected_edges
+    assert not controller.edges_at(window.mapToGlobal(window.rect().center()))
+
+    original_geometry = window.geometry()
+    controller._manual_resize_edges = Qt.Edge.RightEdge | Qt.Edge.BottomEdge
+    controller._resize_origin = QPoint(0, 0)
+    controller._resize_geometry = original_geometry
+    controller._resize_manually(QPoint(30, 20))
+    assert window.width() == original_geometry.width() + 30
+    assert window.height() == original_geometry.height() + 20
+    controller._manual_resize_edges = Qt.Edges()
 
     window.window_title_bar.toggle_maximized()
     assert window.isMaximized()
     assert window.window_title_bar.maximize_button.text() == "❐"
+    assert window.mask().isEmpty()
     window.window_title_bar.toggle_maximized()
     assert not window.isMaximized()
     assert window.window_title_bar.maximize_button.text() == "□"
+    assert not window.mask().contains(QPoint(0, 0))
 
 
 def test_file_dialog_uses_bright_custom_navigation_icons(qtbot) -> None:
@@ -104,6 +134,11 @@ def test_file_dialog_uses_bright_custom_navigation_icons(qtbot) -> None:
     _configure_file_dialog(dialog)
 
     assert dialog.testOption(QFileDialog.Option.DontUseNativeDialog)
+    assert dialog.windowFlags() & Qt.WindowType.FramelessWindowHint
+    assert dialog.contentsMargins().top() == 35
+    assert dialog.window_title_bar.title_label.text() == dialog.windowTitle()
+    assert not dialog.mask().contains(QPoint(0, 0))
+    assert dialog.mask().contains(dialog.rect().center())
     for object_name in ("backButton", "forwardButton", "toParentButton"):
         button = dialog.findChild(QToolButton, object_name)
         assert button is not None
