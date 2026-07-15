@@ -248,10 +248,11 @@ def test_file_dialog_uses_bright_custom_navigation_icons(qtbot) -> None:
     assert dialog.window_title_bar.title_label.text() == dialog.windowTitle()
     assert not dialog.mask().contains(QPoint(0, 0))
     assert dialog.mask().contains(dialog.rect().center())
+    for button in dialog.findChildren(QToolButton):
+        assert button.iconSize() == QSize(14, 14)
     for object_name in ("backButton", "forwardButton", "toParentButton"):
         button = dialog.findChild(QToolButton, object_name)
         assert button is not None
-        assert button.iconSize().width() == 22
         image = button.icon().pixmap(button.iconSize()).toImage()
         colors = (
             image.pixelColor(x_coordinate, y_coordinate)

@@ -166,6 +166,8 @@ def _configure_file_dialog(dialog: QFileDialog) -> None:
     """Use the styled Qt dialog and high-contrast navigation controls."""
 
     dialog.setOption(QFileDialog.Option.DontUseNativeDialog, True)
+    for button in dialog.findChildren(QToolButton):
+        button.setIconSize(QSize(14, 14))
     icons = {
         "backButton": _navigation_icon("back"),
         "forwardButton": _navigation_icon("forward"),
@@ -175,7 +177,6 @@ def _configure_file_dialog(dialog: QFileDialog) -> None:
         button = dialog.findChild(QToolButton, object_name)
         if button is not None:
             button.setIcon(icon)
-            button.setIconSize(QSize(22, 22))
     dialog.window_title_bar, dialog.window_frame_controller = (
         install_dialog_window_frame(dialog)
     )
