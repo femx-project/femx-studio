@@ -6,6 +6,11 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal
 
+from femx_studio.meshing import (
+    GmshMeshSummary,
+    MeshOptions,
+    generate_mesh as _generate_mesh,
+)
 from femx_studio.model import Boundary, BoundarySource, BoundaryType, SurfaceModel
 from femx_studio.processing import (
     CapResult,
@@ -56,6 +61,7 @@ class StudioSession(QObject):
     openings_changed = Signal(object)
     boundaries_changed = Signal(object)
     cut_undo_available_changed = Signal(bool)
+    mesh_generated = Signal(object)
     status_message = Signal(str)
 
     def __init__(self, parent: QObject | None = None) -> None:
@@ -309,3 +315,30 @@ class StudioSession(QObject):
             f"Updated boundary {boundary_id}: {updated.name} ({updated.kind.value})"
         )
         return updated
+
+    def generate_volume_mesh(
+        self,
+        output_path: str | Path,
+        target_size: float | None = None,
+    ) -> GmshMeshSummary:
+        """Generate a labeled tetrahedral mesh from the current surface."""
+
+        if self.surface is None or self.validation is None:
+            raise RuntimeError("load a surface before generating a mesh")
+        if not self.validation.is_valid_for_meshing:
+            raise RuntimeError(
+                "resolve surface validation issues before generating a mesh"
+            )
+
+        self.status_message.emit("Generating volume mesh…")
+        summary = _generate_mesh(
+            self.surface,
+            output_path,
+            MeshOptions(target_size=target_size),
+        )
+        self.mesh_generated.emit(summary)
+        self.status_message.emit(
+            f"Generated {summary.num_tetrahedra:,} tetrahedra at "
+            f"{summary.output_path}"
+        )
+        return summary

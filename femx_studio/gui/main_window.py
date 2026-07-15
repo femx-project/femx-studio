@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QCursor, QGuiApplication, QKeySequence
 from PySide6.QtWidgets import (
@@ -19,6 +21,7 @@ from femx_studio.gui.panels import (
     BoundaryPanel,
     CutPanel,
     ImportPanel,
+    MeshingPanel,
     OpeningsPanel,
     ValidationPanel,
 )
@@ -42,6 +45,7 @@ class MainWindow(QMainWindow):
         self.cut_panel = CutPanel()
         self.openings_panel = OpeningsPanel()
         self.boundary_panel = BoundaryPanel()
+        self.meshing_panel = MeshingPanel()
         self.vtk_view = VtkSurfaceView()
 
         self._build_central_widget()
@@ -69,6 +73,7 @@ class MainWindow(QMainWindow):
         tools_layout.addWidget(self.cut_panel)
         tools_layout.addWidget(self.openings_panel)
         tools_layout.addWidget(self.boundary_panel)
+        tools_layout.addWidget(self.meshing_panel)
         tools_layout.addStretch(1)
 
         scroll_area = QScrollArea()
@@ -124,16 +129,21 @@ class MainWindow(QMainWindow):
         self.cut_panel.apply_requested.connect(self.apply_plane_cut)
         self.cut_panel.cancel_requested.connect(self.cancel_plane_cut)
         self.cut_panel.undo_requested.connect(self.undo_plane_cut)
+        self.meshing_panel.browse_requested.connect(self._choose_mesh_output)
+        self.meshing_panel.generate_requested.connect(self.generate_volume_mesh)
 
     def _connect_session(self) -> None:
         self.session.source_changed.connect(self.import_panel.set_source_path)
+        self.session.source_changed.connect(self.meshing_panel.set_source_path)
         self.session.surface_changed.connect(self.vtk_view.set_surface)
         self.session.surface_changed.connect(lambda _surface: self.fit_action.setEnabled(True))
         self.session.surface_changed.connect(self.openings_panel.set_surface_available)
         self.session.surface_changed.connect(self.cut_panel.set_surface_available)
         self.session.surface_changed.connect(self.boundary_panel.set_surface)
+        self.session.surface_changed.connect(self.meshing_panel.set_surface)
         self.session.summary_changed.connect(self.import_panel.set_summary)
         self.session.validation_changed.connect(self.validation_panel.set_report)
+        self.session.validation_changed.connect(self.meshing_panel.set_validation)
         self.session.openings_changed.connect(self.openings_panel.set_openings)
         self.session.openings_changed.connect(self.vtk_view.set_openings)
         self.session.boundaries_changed.connect(self.boundary_panel.set_surface)
@@ -141,6 +151,7 @@ class MainWindow(QMainWindow):
         self.session.cut_undo_available_changed.connect(
             self.cut_panel.set_undo_available
         )
+        self.session.mesh_generated.connect(self.meshing_panel.set_generated_summary)
         self.boundary_panel.selection_changed.connect(
             self.vtk_view.set_selected_boundary
         )
@@ -158,6 +169,19 @@ class MainWindow(QMainWindow):
         if path:
             self.import_panel.set_source_path(path)
             self.load_surface(path, self.import_panel.length_unit)
+
+    def _choose_mesh_output(self) -> None:
+        path, _selected_filter = QFileDialog.getSaveFileName(
+            self,
+            "Save volume mesh",
+            self.meshing_panel.output_path,
+            "Gmsh mesh (*.msh);;All files (*)",
+        )
+        if path:
+            output = Path(path)
+            if not output.suffix:
+                output = output.with_suffix(".msh")
+            self.meshing_panel.set_output_path(str(output))
 
     def load_surface(self, path: str, length_unit: str = "mm") -> bool:
         """Load a surface and report errors without terminating the GUI."""
@@ -265,4 +289,35 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("Boundary update failed")
             QMessageBox.critical(self, "Could not update boundary", str(error))
             return False
+        return True
+
+    def generate_volume_mesh(
+        self,
+        output_path: str,
+        target_size: float | None = None,
+    ) -> bool:
+        """Generate a Gmsh mesh and report recoverable failures in the GUI."""
+
+        output = Path(output_path).expanduser()
+        if output.exists():
+            choice = QMessageBox.question(
+                self,
+                "Replace existing mesh?",
+                f"{output} already exists. Replace it?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if choice != QMessageBox.StandardButton.Yes:
+                return False
+
+        self.meshing_panel.set_busy(True)
+        try:
+            self.session.generate_volume_mesh(output, target_size)
+        except Exception as error:
+            self.statusBar().showMessage("Volume mesh generation failed")
+            self.meshing_panel.set_error("Volume mesh generation failed")
+            QMessageBox.critical(self, "Could not generate volume mesh", str(error))
+            return False
+        finally:
+            self.meshing_panel.set_busy(False)
         return True

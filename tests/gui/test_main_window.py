@@ -45,6 +45,9 @@ def test_main_window_loads_stl_and_updates_workflow_panels(
     assert window.import_panel.triangles_value.text() != "—"
     assert window.import_panel.dimensions_value.text().endswith(" cm")
     assert window.validation_panel.status_value.text() == "Ready for volume meshing"
+    assert window.meshing_panel.output_path == str(path.with_suffix(".msh"))
+    assert window.meshing_panel.target_size_spin.suffix() == " cm"
+    assert window.meshing_panel.generate_button.isEnabled()
 
 
 def test_main_window_loads_ply(qtbot, tmp_path: Path) -> None:
@@ -135,6 +138,7 @@ def test_opening_workflow_updates_overlay_caps_and_boundaries(
     assert window.load_stl(str(path), "mm")
 
     assert window.detect_openings()
+    assert not window.meshing_panel.generate_button.isEnabled()
     assert window.openings_panel.table.rowCount() == 2
     assert window.openings_panel.cap_all_button.isEnabled()
     assert window.vtk_view.openings_actor.GetVisibility()
@@ -146,6 +150,7 @@ def test_opening_workflow_updates_overlay_caps_and_boundaries(
     assert not window.vtk_view.openings_actor.GetVisibility()
     assert window.boundary_panel.table.rowCount() == 3
     assert window.validation_panel.status_value.text() == "Ready for volume meshing"
+    assert window.meshing_panel.generate_button.isEnabled()
 
     window.boundary_panel.table.selectRow(1)
     assert window.boundary_panel.selected_boundary_id == 1
@@ -192,3 +197,22 @@ def test_plane_cut_workflow_applies_caps_and_undoes(qtbot, tmp_path: Path) -> No
     assert window.undo_plane_cut()
     assert window.session.surface is original
     assert not window.cut_panel.undo_button.isEnabled()
+
+
+def test_generates_volume_mesh_from_main_window(qtbot, tmp_path: Path) -> None:
+    path = tmp_path / "vessel.stl"
+    output = tmp_path / "generated.msh"
+    _write_stl(path)
+    window = MainWindow()
+    qtbot.addWidget(window)
+    assert window.load_surface(str(path), "mm")
+    window.meshing_panel.set_output_path(str(output))
+    window.meshing_panel.target_size_spin.setValue(0.4)
+
+    assert window.meshing_panel.generate_button.isEnabled()
+    window.meshing_panel.generate_button.click()
+
+    assert output.is_file()
+    assert window.meshing_panel.generate_button.isEnabled()
+    assert window.meshing_panel.status_value.text().startswith("Wrote ")
+    assert "tetrahedra" in window.statusBar().currentMessage()

@@ -74,6 +74,20 @@ def test_load_surface_rejects_unsupported_extension(tmp_path: Path) -> None:
         session.load_surface(tmp_path / "vessel.obj")
 
 
+def test_mesh_generation_requires_a_valid_surface(qtbot, tmp_path: Path) -> None:
+    session = StudioSession()
+
+    with pytest.raises(RuntimeError, match="load a surface"):
+        session.generate_volume_mesh(tmp_path / "vessel.msh")
+
+    path = tmp_path / "open-vessel.stl"
+    _write_open_stl(path)
+    session.load_surface(path)
+
+    with pytest.raises(RuntimeError, match="validation issues"):
+        session.generate_volume_mesh(tmp_path / "vessel.msh")
+
+
 def test_detects_and_caps_openings_as_one_session_transition(
     qtbot,
     tmp_path: Path,
