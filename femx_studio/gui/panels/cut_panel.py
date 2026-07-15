@@ -22,7 +22,9 @@ class CutPanel(QWidget):
     apply_requested = Signal()
     cancel_requested = Signal()
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self,
+                 parent: QWidget | None = None
+        ) -> None:
         super().__init__(parent)
         self.setObjectName("cutPanel")
         self._surface_available = False
@@ -124,11 +126,15 @@ class CutPanel(QWidget):
         layout = QVBoxLayout(self)
         layout.addWidget(self.idle_widget)
 
-    def set_surface_available(self, _surface: object) -> None:
+    def set_surface_available(self,
+                              _surface: object
+        ) -> None:
         self._surface_available = True
         self.set_active(False)
 
-    def set_active(self, active: bool) -> None:
+    def set_active(self,
+                   active: bool
+        ) -> None:
         self.start_button.setEnabled(self._surface_available and not active)
         if not active:
             self.status_value.setText(
@@ -140,7 +146,9 @@ class CutPanel(QWidget):
         self._normal_side_selected = True
         self.normal_side_button.setChecked(True)
 
-    def _side_selected(self, button_id: int) -> None:
+    def _side_selected(self,
+                       button_id: int
+        ) -> None:
         normal_side = bool(button_id)
         if normal_side == self._normal_side_selected:
             return

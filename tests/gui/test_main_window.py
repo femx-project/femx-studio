@@ -26,10 +26,9 @@ def _write_stl(path: Path) -> None:
     assert writer.Write() == 1
 
 
-def test_main_window_loads_stl_and_updates_workflow_panels(
-    qtbot,
-    tmp_path: Path,
-) -> None:
+def test_main_window_loads_stl_and_updates_workflow_panels(qtbot,
+                                                           tmp_path: Path
+    ) -> None:
     path = tmp_path / "vessel.stl"
     _write_stl(path)
     window = MainWindow()
@@ -67,7 +66,9 @@ def test_main_window_loads_stl_and_updates_workflow_panels(
     assert "Loaded vessel.stl" in window.activity_log.toPlainText()
 
 
-def test_main_window_loads_ply(qtbot, tmp_path: Path) -> None:
+def test_main_window_loads_ply(qtbot,
+                               tmp_path: Path
+    ) -> None:
     path = tmp_path / "vessel.ply"
     writer = vtkPLYWriter()
     writer.SetFileName(str(path))
@@ -384,10 +385,9 @@ def test_vtk_view_previews_flips_and_cancels_plane_cut(qtbot) -> None:
     assert view.mapper.GetInput() is view.display_poly_data
 
 
-def test_opening_workflow_updates_overlay_caps_and_boundaries(
-    qtbot,
-    tmp_path: Path,
-) -> None:
+def test_opening_workflow_updates_overlay_caps_and_boundaries(qtbot,
+                                                              tmp_path: Path
+    ) -> None:
     path = tmp_path / "open-vessel.stl"
     writer = vtkSTLWriter()
     writer.SetFileName(str(path))
@@ -499,7 +499,9 @@ def test_boundary_panel_toggles_selected_row_on_second_click(qtbot) -> None:
     assert panel.selected_boundary_id == 1
 
 
-def test_plane_cut_workflow_applies_caps_and_undoes(qtbot, tmp_path: Path) -> None:
+def test_plane_cut_workflow_applies_caps_and_undoes(qtbot,
+                                                    tmp_path: Path
+    ) -> None:
     path = tmp_path / "vessel.stl"
     _write_stl(path)
     window = MainWindow()
@@ -565,10 +567,9 @@ def test_plane_cut_workflow_applies_caps_and_undoes(qtbot, tmp_path: Path) -> No
     assert not window.undo_cut_action.isEnabled()
 
 
-def test_remesh_panel_updates_complete_surface_and_undoes(
-    qtbot,
-    tmp_path: Path,
-) -> None:
+def test_remesh_panel_updates_complete_surface_and_undoes(qtbot,
+                                                          tmp_path: Path
+    ) -> None:
     path = tmp_path / "vessel.stl"
     _write_stl(path)
     window = MainWindow()
@@ -596,7 +597,9 @@ def test_remesh_panel_updates_complete_surface_and_undoes(
     assert not window.remesh_panel.undo_button.isEnabled()
 
 
-def test_generates_volume_mesh_from_main_window(qtbot, tmp_path: Path) -> None:
+def test_generates_volume_mesh_from_main_window(qtbot,
+                                                tmp_path: Path
+    ) -> None:
     path = tmp_path / "vessel.stl"
     output = tmp_path / "generated.msh"
     _write_stl(path)

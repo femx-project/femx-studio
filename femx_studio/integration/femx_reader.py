@@ -19,7 +19,10 @@ class FemxMeshSummary:
     boundary_element_counts: dict[str, int]
 
 
-def validate_femx_mesh(path: str | Path, boundary_names: Iterable[str], volume_name: str = "fluid") -> FemxMeshSummary:
+def validate_femx_mesh(path: str | Path,
+                       boundary_names: Iterable[str],
+                       volume_name: str = "fluid"
+    ) -> FemxMeshSummary:
     """Read a mesh with femx and require named surface and volume groups."""
 
     import femx

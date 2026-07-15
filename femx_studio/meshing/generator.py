@@ -42,7 +42,9 @@ class GmshMeshSummary:
     log: tuple[str, ...]
 
 
-def _element_count(dim: int, tag: int = -1) -> int:
+def _element_count(dim: int,
+                   tag: int = -1
+    ) -> int:
     _, element_tags, _ = gmsh.model.mesh.getElements(dim, tag)
     return sum(len(tags) for tags in element_tags)
 
@@ -62,7 +64,10 @@ def _tetrahedron_count() -> int:
     return count
 
 
-def generate_mesh(surface: SurfaceModel, output_path: str | Path, options: MeshOptions | None = None) -> GmshMeshSummary:
+def generate_mesh(surface: SurfaceModel,
+                  output_path: str | Path,
+                  options: MeshOptions | None = None
+    ) -> GmshMeshSummary:
     """Generate and atomically write a labeled MSH 4.1 ASCII mesh."""
 
     surface.validate()

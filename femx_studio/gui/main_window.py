@@ -185,7 +185,10 @@ def _configure_file_dialog(dialog: QFileDialog) -> None:
 class MainWindow(QMainWindow):
     """Compose workflow panels and the central VTK surface view."""
 
-    def __init__(self, session: StudioSession | None = None, parent: QWidget | None = None) -> None:
+    def __init__(self,
+                 session: StudioSession | None = None,
+                 parent: QWidget | None = None
+        ) -> None:
         super().__init__(parent)
         self.setObjectName("mainWindow")
         self.setWindowTitle("femx-studio — Surface Preprocessing")
@@ -482,17 +485,18 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(workspace)
 
     @staticmethod
-    def _configure_project_item(
-        item: QTreeWidgetItem,
-        page_index: int,
-        workspace_index: int,
-    ) -> None:
+    def _configure_project_item(item: QTreeWidgetItem,
+                                page_index: int,
+                                workspace_index: int
+        ) -> None:
         """Associate one project object with its contextual property page."""
 
         item.setData(0, _PAGE_ROLE, page_index)
         item.setData(0, _WORKSPACE_ROLE, workspace_index)
 
-    def _property_page(self, panels: tuple[QWidget, ...]) -> QScrollArea:
+    def _property_page(self,
+                       panels: tuple[QWidget, ...]
+        ) -> QScrollArea:
         """Wrap one group of existing controls in a scrollable property page."""
 
         page = QWidget()
@@ -511,11 +515,10 @@ class MainWindow(QMainWindow):
         scroll_area.setWidget(page)
         return scroll_area
 
-    def _show_property_page(
-        self,
-        current: QTreeWidgetItem | None,
-        _previous: QTreeWidgetItem | None,
-    ) -> None:
+    def _show_property_page(self,
+                            current: QTreeWidgetItem | None,
+                            _previous: QTreeWidgetItem | None
+        ) -> None:
         """Show the property page represented by the selected project item."""
 
         if current is None:
@@ -540,7 +543,9 @@ class MainWindow(QMainWindow):
         elif self.boundary_panel.selected_boundary_id is not None:
             self.boundary_panel.select_boundary(None)
 
-    def _set_cut_task_active(self, active: bool) -> None:
+    def _set_cut_task_active(self,
+                             active: bool
+        ) -> None:
         """Enter or leave the dedicated Cut Plane property page."""
 
         self.cut_panel.set_active(active)
@@ -552,7 +557,9 @@ class MainWindow(QMainWindow):
             return
         self._show_property_page(self.project_tree.currentItem(), None)
 
-    def _sync_project_boundary_selection(self, boundary_id: object) -> None:
+    def _sync_project_boundary_selection(self,
+                                         boundary_id: object
+        ) -> None:
         """Keep table selections represented by the corresponding tree object."""
 
         if isinstance(boundary_id, int):
@@ -567,7 +574,9 @@ class MainWindow(QMainWindow):
         ):
             self.project_tree.setCurrentItem(self.boundaries_item)
 
-    def _switch_workspace(self, workspace_index: int) -> None:
+    def _switch_workspace(self,
+                          workspace_index: int
+        ) -> None:
         """Open the default project object for the selected workspace."""
 
         target = {
@@ -577,7 +586,9 @@ class MainWindow(QMainWindow):
         if target is not None:
             self.project_tree.setCurrentItem(target)
 
-    def _set_activity_expanded(self, expanded: bool) -> None:
+    def _set_activity_expanded(self,
+                               expanded: bool
+        ) -> None:
         """Expand or collapse the persistent processing-message drawer."""
 
         self.activity_toggle.setArrowType(
@@ -585,14 +596,18 @@ class MainWindow(QMainWindow):
         )
         self.activity_log.setVisible(expanded)
 
-    def _show_status_message(self, message: str) -> None:
+    def _show_status_message(self,
+                             message: str
+        ) -> None:
         """Show the latest message and retain it in the activity history."""
 
         self.statusBar().showMessage(message)
         self.activity_summary.setText(message)
         self.activity_log.appendPlainText(message)
 
-    def _update_project_source(self, source_path: str) -> None:
+    def _update_project_source(self,
+                               source_path: str
+        ) -> None:
         """Represent the loaded source as a project object."""
 
         path = Path(source_path)
@@ -604,7 +619,9 @@ class MainWindow(QMainWindow):
             self.volume_mesh_output_item = None
         self.project_tree.setCurrentItem(self.source_surface_item)
 
-    def _update_project_surface(self, surface: SurfaceModel) -> None:
+    def _update_project_surface(self,
+                                surface: SurfaceModel
+        ) -> None:
         """Refresh surface and boundary objects after a processing operation."""
 
         if self.volume_mesh_output_item is not None:
@@ -646,7 +663,9 @@ class MainWindow(QMainWindow):
             )
         self.boundaries_item.setExpanded(True)
 
-    def _update_project_mesh(self, summary: GmshMeshSummary) -> None:
+    def _update_project_mesh(self,
+                             summary: GmshMeshSummary
+        ) -> None:
         """Add the generated volume mesh to the project hierarchy."""
 
         if self.volume_mesh_output_item is not None:
@@ -722,7 +741,9 @@ class MainWindow(QMainWindow):
             self.vtk_view.set_mesh_edge_width
         )
 
-    def _set_mesh_edges_visible(self, visible: bool) -> None:
+    def _set_mesh_edges_visible(self,
+                                visible: bool
+        ) -> None:
         """Synchronize mesh-edge visibility across the menu and inspector."""
 
         self.vtk_view.set_mesh_edges_visible(visible)
@@ -766,7 +787,9 @@ class MainWindow(QMainWindow):
         self.boundary_panel.update_requested.connect(self.update_boundary)
         self.session.status_message.connect(self._show_status_message)
 
-    def _set_cut_undo_available(self, available: bool) -> None:
+    def _set_cut_undo_available(self,
+                                available: bool
+        ) -> None:
         """Track cut history while disabling Undo during an active preview."""
 
         self._cut_undo_available = available
@@ -793,7 +816,9 @@ class MainWindow(QMainWindow):
             self.import_panel.set_source_path(path)
             self.load_surface(path, self.import_panel.length_unit)
 
-    def changeEvent(self, event: QEvent) -> None:  # noqa: N802
+    def changeEvent(self,
+                    event: QEvent
+        ) -> None:  # noqa: N802
         super().changeEvent(event)
         if (
             event.type() == QEvent.Type.WindowStateChange
@@ -823,7 +848,10 @@ class MainWindow(QMainWindow):
                 output = output.with_suffix(".msh")
             self.meshing_panel.set_output_path(str(output))
 
-    def load_surface(self, path: str, length_unit: str = "mm") -> bool:
+    def load_surface(self,
+                     path: str,
+                     length_unit: str = "mm"
+        ) -> bool:
         """Load a surface and report errors without terminating the GUI."""
 
         if self.vtk_view.cut_active:
@@ -837,7 +865,10 @@ class MainWindow(QMainWindow):
             return False
         return True
 
-    def load_stl(self, path: str, length_unit: str = "mm") -> bool:
+    def load_stl(self,
+                 path: str,
+                 length_unit: str = "mm"
+        ) -> bool:
         """Backward-compatible alias for :meth:`load_surface`."""
 
         return self.load_surface(path, length_unit)
@@ -925,7 +956,11 @@ class MainWindow(QMainWindow):
             return False
         return True
 
-    def update_boundary(self, boundary_id: int, name: str, kind: str) -> bool:
+    def update_boundary(self,
+                        boundary_id: int,
+                        name: str,
+                        kind: str
+        ) -> bool:
         """Apply boundary edits while keeping GUI errors recoverable."""
 
         try:
@@ -936,7 +971,9 @@ class MainWindow(QMainWindow):
             return False
         return True
 
-    def remesh_surface(self, target_size: float | None = None) -> bool:
+    def remesh_surface(self,
+                       target_size: float | None = None
+        ) -> bool:
         """Remesh the complete surface and report recoverable GUI failures."""
 
         if self.vtk_view.cut_active:
@@ -973,11 +1010,10 @@ class MainWindow(QMainWindow):
             return False
         return True
 
-    def generate_volume_mesh(
-        self,
-        output_path: str,
-        target_size: float | None = None,
-    ) -> bool:
+    def generate_volume_mesh(self,
+                             output_path: str,
+                             target_size: float | None = None
+        ) -> bool:
         """Generate a Gmsh mesh and report recoverable failures in the GUI."""
 
         output = Path(output_path).expanduser()

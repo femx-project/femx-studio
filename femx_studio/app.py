@@ -29,8 +29,10 @@ from femx_studio.gui import MainWindow
 from femx_studio.gui.theme import apply_dark_theme
 
 
-def _request_shutdown(
-    application: QApplication, _signum: int, _frame: FrameType | None) -> None:
+def _request_shutdown(application: QApplication,
+                      _signum: int,
+                      _frame: FrameType | None
+    ) -> None:
     """Close the GUI in response to an interrupt from the terminal."""
 
     application.closeAllWindows()

@@ -27,7 +27,9 @@ class RemeshPanel(QWidget):
     remesh_requested = Signal(object)
     undo_requested = Signal()
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self,
+                 parent: QWidget | None = None
+        ) -> None:
         super().__init__(parent)
         self.setObjectName("remeshPanel")
         self._surface_available = False
@@ -76,7 +78,9 @@ class RemeshPanel(QWidget):
         value = self.target_size_spin.value()
         return value if value > 0.0 else None
 
-    def set_surface(self, surface: SurfaceModel) -> None:
+    def set_surface(self,
+                    surface: SurfaceModel
+        ) -> None:
         self.target_size_spin.setSuffix(f" {surface.length_unit}")
         try:
             estimate = estimate_surface_target_size(surface)
@@ -93,25 +97,33 @@ class RemeshPanel(QWidget):
         )
         self._update_enabled()
 
-    def set_busy(self, busy: bool) -> None:
+    def set_busy(self,
+                 busy: bool
+        ) -> None:
         self._busy = busy
         self.target_size_spin.setEnabled(not busy)
         if busy:
             self.status_value.setText("Remeshing the complete surface…")
         self._update_enabled()
 
-    def set_undo_available(self, available: bool) -> None:
+    def set_undo_available(self,
+                           available: bool
+        ) -> None:
         self._undo_available = available
         self._update_enabled()
 
-    def set_result(self, result: SurfaceRemeshResult) -> None:
+    def set_result(self,
+                   result: SurfaceRemeshResult
+        ) -> None:
         self.status_value.setText(
             f"Remeshed {result.input_num_triangles:,} → "
             f"{result.output_num_triangles:,} triangles at "
             f"{result.target_size:.6g} {result.surface.length_unit}"
         )
 
-    def set_error(self, message: str) -> None:
+    def set_error(self,
+                  message: str
+        ) -> None:
         self.status_value.setText(message)
 
     def _update_enabled(self) -> None:

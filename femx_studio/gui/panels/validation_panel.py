@@ -10,7 +10,9 @@ from femx_studio.processing import SurfaceValidationReport
 class ValidationPanel(QWidget):
     """Present meshing-relevant topology checks in a compact form."""
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self,
+                 parent: QWidget | None = None
+        ) -> None:
         super().__init__(parent)
         self.setObjectName("validationPanel")
 
@@ -41,7 +43,9 @@ class ValidationPanel(QWidget):
         layout.addSpacing(8)
         layout.addLayout(checks)
 
-    def set_report(self, report: SurfaceValidationReport) -> None:
+    def set_report(self,
+                   report: SurfaceValidationReport
+        ) -> None:
         if report.is_valid_for_meshing:
             status = "Ready for volume meshing"
         elif (

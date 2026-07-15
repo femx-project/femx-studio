@@ -24,7 +24,9 @@ class ImportPanel(QWidget):
     browse_requested = Signal()
     import_requested = Signal(str, str)
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self,
+                 parent: QWidget | None = None
+        ) -> None:
         super().__init__(parent)
         self.setObjectName("importPanel")
 
@@ -104,10 +106,14 @@ class ImportPanel(QWidget):
     def length_unit(self) -> str:
         return self.unit_combo.currentText()
 
-    def set_source_path(self, path: str) -> None:
+    def set_source_path(self,
+                        path: str
+        ) -> None:
         self.path_edit.setText(path)
 
-    def set_summary(self, summary: SurfaceSummary) -> None:
+    def set_summary(self,
+                    summary: SurfaceSummary
+        ) -> None:
         unit = summary.length_unit
         dimensions = " × ".join(f"{value:.6g}" for value in summary.dimensions)
         self.points_value.setText(f"{summary.num_points:,}")

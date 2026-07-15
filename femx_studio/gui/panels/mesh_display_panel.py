@@ -19,7 +19,9 @@ class MeshDisplayPanel(QWidget):
     edges_visible_changed = Signal(bool)
     edge_width_changed = Signal(float)
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self,
+                 parent: QWidget | None = None
+        ) -> None:
         super().__init__(parent)
         self.setObjectName("meshDisplayPanel")
 
@@ -51,13 +53,17 @@ class MeshDisplayPanel(QWidget):
         layout.addWidget(title)
         layout.addLayout(options)
 
-    def set_edges_visible(self, visible: bool) -> None:
+    def set_edges_visible(self,
+                          visible: bool
+        ) -> None:
         """Mirror the View-menu action without emitting a second request."""
 
         with QSignalBlocker(self.edges_checkbox):
             self.edges_checkbox.setChecked(visible)
         self.edge_width_spin.setEnabled(visible)
 
-    def _edges_toggled(self, visible: bool) -> None:
+    def _edges_toggled(self,
+                       visible: bool
+        ) -> None:
         self.edge_width_spin.setEnabled(visible)
         self.edges_visible_changed.emit(visible)

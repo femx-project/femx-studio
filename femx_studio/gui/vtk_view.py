@@ -49,7 +49,9 @@ class _VisibleCursorQVTKRenderWindowInteractor(QVTKRenderWindowInteractor):
     def ShowCursor(self) -> None:  # noqa: N802
         self.setCursor(Qt.CursorShape.ArrowCursor)
 
-    def enterEvent(self, event) -> None:  # noqa: N802, ANN001
+    def enterEvent(self,
+                   event
+        ) -> None:  # noqa: N802, ANN001
         super().enterEvent(event)
         QTimer.singleShot(0, self.ShowCursor)
 
@@ -57,7 +59,9 @@ class _VisibleCursorQVTKRenderWindowInteractor(QVTKRenderWindowInteractor):
 class VtkSurfaceView(QWidget):
     """Display a surface using the color assigned to each boundary."""
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self,
+                 parent: QWidget | None = None
+        ) -> None:
         super().__init__(parent)
         self.setObjectName("vtkSurfaceView")
 
@@ -155,7 +159,9 @@ class VtkSurfaceView(QWidget):
         self.cut_active = False
         self.cut_keep_positive = True
 
-    def set_surface(self, surface: SurfaceModel) -> None:
+    def set_surface(self,
+                    surface: SurfaceModel
+        ) -> None:
         """Show a surface with direct RGB colors stored per triangle."""
 
         if self.cut_active:
@@ -166,7 +172,9 @@ class VtkSurfaceView(QWidget):
         self.set_openings(())
         self.fit_to_view()
 
-    def update_boundary_metadata(self, surface: SurfaceModel) -> None:
+    def update_boundary_metadata(self,
+                                 surface: SurfaceModel
+        ) -> None:
         """Refresh boundary colors without resetting the camera."""
 
         if self.surface is None or surface.poly_data is not self.surface.poly_data:
@@ -176,13 +184,17 @@ class VtkSurfaceView(QWidget):
         self._set_colored_surface(surface)
         self.set_selected_boundary(selected_boundary_id)
 
-    def set_mesh_edges_visible(self, visible: bool) -> None:
+    def set_mesh_edges_visible(self,
+                               visible: bool
+        ) -> None:
         """Show or hide every surface-triangle edge over the shaded model."""
 
         self.actor.GetProperty().SetEdgeVisibility(bool(visible))
         self._render_if_visible()
 
-    def set_mesh_edge_width(self, width: float) -> None:
+    def set_mesh_edge_width(self,
+                            width: float
+        ) -> None:
         """Set the rendered triangle-edge width in display pixels."""
 
         if not math.isfinite(width) or width <= 0.0:
@@ -190,7 +202,9 @@ class VtkSurfaceView(QWidget):
         self.actor.GetProperty().SetLineWidth(float(width))
         self._render_if_visible()
 
-    def _set_colored_surface(self, surface: SurfaceModel) -> None:
+    def _set_colored_surface(self,
+                             surface: SurfaceModel
+        ) -> None:
         surface.validate()
         boundary_ids = surface.boundary_ids()
         colors = vtkUnsignedCharArray()
@@ -280,13 +294,17 @@ class VtkSurfaceView(QWidget):
         self.set_selected_boundary(self.selected_boundary_id)
         self._render_if_visible()
 
-    def _move_cut_plane(self, *_args: object) -> None:
+    def _move_cut_plane(self,
+                        *_args: object
+        ) -> None:
         self.cut_representation.GetPlane(self.cut_plane)
         self.cut_plane.Modified()
         self.cut_clipper.Modified()
         self._render_if_visible()
 
-    def set_selected_boundary(self, boundary_id: int | None) -> None:
+    def set_selected_boundary(self,
+                              boundary_id: int | None
+        ) -> None:
         """Highlight triangle edges without obscuring the full wall surface."""
 
         self.selected_boundary_id = boundary_id
@@ -319,7 +337,9 @@ class VtkSurfaceView(QWidget):
         self.selection_actor.SetVisibility(True)
         self._render_if_visible()
 
-    def set_openings(self, openings: tuple[OpeningLoop, ...]) -> None:
+    def set_openings(self,
+                     openings: tuple[OpeningLoop, ...]
+        ) -> None:
         """Overlay detected opening loops without modifying the surface."""
 
         self.openings = tuple(openings)
@@ -357,7 +377,9 @@ class VtkSurfaceView(QWidget):
         if self.isVisible():
             self.vtk_widget.GetRenderWindow().Render()
 
-    def showEvent(self, event) -> None:  # noqa: N802, ANN001
+    def showEvent(self,
+                  event
+        ) -> None:  # noqa: N802, ANN001
         super().showEvent(event)
         if not self._interactor_initialized:
             self.interactor.Initialize()
@@ -368,7 +390,9 @@ class VtkSurfaceView(QWidget):
         )
         self._render_if_visible()
 
-    def closeEvent(self, event) -> None:  # noqa: N802, ANN001
+    def closeEvent(self,
+                   event
+        ) -> None:  # noqa: N802, ANN001
         self.cut_widget.Off()
         self.vtk_widget.Finalize()
         super().closeEvent(event)

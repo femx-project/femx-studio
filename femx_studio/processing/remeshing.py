@@ -58,10 +58,9 @@ def estimate_surface_target_size(surface: SurfaceModel) -> float:
     return target_size
 
 
-def _requested_target_size(
-    surface: SurfaceModel,
-    requested_size: float | None,
-) -> float:
+def _requested_target_size(surface: SurfaceModel,
+                           requested_size: float | None
+    ) -> float:
     if requested_size is None:
         return estimate_surface_target_size(surface)
     if not np.isfinite(requested_size) or requested_size <= 0.0:
@@ -220,12 +219,11 @@ def _extract_triangles(
     return points, triangles, boundary_ids
 
 
-def _make_poly_data(
-    source: SurfaceModel,
-    points_array: np.ndarray,
-    triangles: np.ndarray,
-    boundary_ids: np.ndarray,
-) -> vtkPolyData:
+def _make_poly_data(source: SurfaceModel,
+                    points_array: np.ndarray,
+                    triangles: np.ndarray,
+                    boundary_ids: np.ndarray
+    ) -> vtkPolyData:
     points = vtkPoints()
     points.SetData(numpy_to_vtk(points_array, deep=True))
     polygons = vtkCellArray()
@@ -262,10 +260,9 @@ def _validate_input(surface: SurfaceModel) -> SurfaceValidationReport:
     return report
 
 
-def remesh_surface(
-    surface: SurfaceModel,
-    target_size: float | None = None,
-) -> SurfaceRemeshResult:
+def remesh_surface(surface: SurfaceModel,
+                   target_size: float | None = None
+    ) -> SurfaceRemeshResult:
     """Uniformly remesh the whole surface while retaining boundary metadata.
 
     ``target_size=None`` infers a representative size from the current surface.

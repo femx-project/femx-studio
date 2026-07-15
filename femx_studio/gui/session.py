@@ -33,10 +33,9 @@ from femx_studio.processing import (
 OpeningSignature = tuple[tuple[float, float, float], ...]
 
 
-def _opening_signature(
-    surface: SurfaceModel,
-    opening: OpeningLoop,
-) -> OpeningSignature:
+def _opening_signature(surface: SurfaceModel,
+                       opening: OpeningLoop
+    ) -> OpeningSignature:
     """Identify an unchanged opening independently of VTK point numbering."""
 
     coordinates = surface.points()[list(opening.point_ids)]
@@ -48,11 +47,10 @@ def _opening_signature(
     )
 
 
-def _match_remeshed_opening_sources(
-    previous_openings: tuple[OpeningLoop, ...],
-    previous_sources: tuple[BoundarySource, ...],
-    output_openings: tuple[OpeningLoop, ...],
-) -> tuple[BoundarySource, ...]:
+def _match_remeshed_opening_sources(previous_openings: tuple[OpeningLoop, ...],
+                                    previous_sources: tuple[BoundarySource, ...],
+                                    output_openings: tuple[OpeningLoop, ...]
+    ) -> tuple[BoundarySource, ...]:
     """Carry opening provenance across changed rim point coordinates."""
 
     if not output_openings:
@@ -117,7 +115,9 @@ class StudioSession(QObject):
     mesh_generated = Signal(object)
     status_message = Signal(str)
 
-    def __init__(self, parent: QObject | None = None) -> None:
+    def __init__(self,
+                 parent: QObject | None = None
+        ) -> None:
         super().__init__(parent)
         self.source_path: Path | None = None
         self.surface: SurfaceModel | None = None
@@ -140,7 +140,10 @@ class StudioSession(QObject):
         if had_undo:
             self.remesh_undo_available_changed.emit(False)
 
-    def load_surface(self, path: str | Path, length_unit: str = "mm") -> SurfaceModel:
+    def load_surface(self,
+                     path: str | Path,
+                     length_unit: str = "mm"
+        ) -> SurfaceModel:
         """Import an STL or PLY, validate it, and publish the session state."""
 
         source_path = Path(path).expanduser().resolve()
@@ -185,18 +188,20 @@ class StudioSession(QObject):
         )
         return surface
 
-    def load_stl(self, path: str | Path, length_unit: str = "mm") -> SurfaceModel:
+    def load_stl(self,
+                 path: str | Path,
+                 length_unit: str = "mm"
+        ) -> SurfaceModel:
         """Backward-compatible alias for :meth:`load_surface`."""
 
         return self.load_surface(path, length_unit)
 
-    def apply_plane_cut(
-        self,
-        origin: tuple[float, float, float],
-        normal: tuple[float, float, float],
-        *,
-        keep_positive: bool = True,
-    ) -> PlaneCutResult:
+    def apply_plane_cut(self,
+                        origin: tuple[float, float, float],
+                        normal: tuple[float, float, float],
+                        *,
+                        keep_positive: bool = True
+        ) -> PlaneCutResult:
         """Apply a plane cut and retain one previous surface for undo."""
 
         if self.surface is None:
@@ -290,7 +295,10 @@ class StudioSession(QObject):
         self.status_message.emit("Undid the last plane cut")
         return surface
 
-    def load_ply(self, path: str | Path, length_unit: str = "mm") -> SurfaceModel:
+    def load_ply(self,
+                 path: str | Path,
+                 length_unit: str = "mm"
+        ) -> SurfaceModel:
         """Load a PLY through the generic surface-import path."""
 
         return self.load_surface(path, length_unit)
@@ -350,10 +358,9 @@ class StudioSession(QObject):
         )
         return result
 
-    def remesh_surface(
-        self,
-        target_size: float | None = None,
-    ) -> SurfaceRemeshResult:
+    def remesh_surface(self,
+                       target_size: float | None = None
+        ) -> SurfaceRemeshResult:
         """Remesh the complete current surface and preserve boundary metadata."""
 
         if self.surface is None:
@@ -440,12 +447,11 @@ class StudioSession(QObject):
         self.status_message.emit("Undid the last surface remesh")
         return surface
 
-    def update_boundary(
-        self,
-        boundary_id: int,
-        name: str,
-        kind: BoundaryType | str,
-    ) -> Boundary:
+    def update_boundary(self,
+                        boundary_id: int,
+                        name: str,
+                        kind: BoundaryType | str
+        ) -> Boundary:
         """Replace editable metadata while preserving the stable boundary ID."""
 
         if self.surface is None:
@@ -477,11 +483,10 @@ class StudioSession(QObject):
         )
         return updated
 
-    def generate_volume_mesh(
-        self,
-        output_path: str | Path,
-        target_size: float | None = None,
-    ) -> GmshMeshSummary:
+    def generate_volume_mesh(self,
+                             output_path: str | Path,
+                             target_size: float | None = None
+        ) -> GmshMeshSummary:
         """Generate a labeled tetrahedral mesh from the current surface."""
 
         if self.surface is None or self.validation is None:

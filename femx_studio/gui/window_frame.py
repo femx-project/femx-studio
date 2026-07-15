@@ -25,7 +25,9 @@ def _is_maximized(window: QWidget) -> bool:
 class WindowTitleBar(QWidget):
     """Black client-side title bar for consistent cross-platform styling."""
 
-    def __init__(self, window: QWidget) -> None:
+    def __init__(self,
+                 window: QWidget
+        ) -> None:
         super().__init__(window)
         self.setObjectName("windowTitleBar")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
@@ -68,12 +70,11 @@ class WindowTitleBar(QWidget):
         layout.addWidget(self.maximize_button)
         layout.addWidget(self.close_button)
 
-    def _control_button(
-        self,
-        object_name: str,
-        text: str,
-        tool_tip: str,
-    ) -> QPushButton:
+    def _control_button(self,
+                        object_name: str,
+                        text: str,
+                        tool_tip: str
+        ) -> QPushButton:
         button = QPushButton(text)
         button.setObjectName(object_name)
         button.setToolTip(tool_tip)
@@ -103,7 +104,9 @@ class WindowTitleBar(QWidget):
             self._window.setGeometry(screen.availableGeometry())
         self.update_maximize_button()
 
-    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+    def mousePressEvent(self,
+                        event: QMouseEvent
+        ) -> None:  # noqa: N802
         if event.button() == Qt.MouseButton.LeftButton:
             handle = self._window.windowHandle()
             if handle is not None and handle.startSystemMove():
@@ -114,7 +117,9 @@ class WindowTitleBar(QWidget):
             return
         super().mousePressEvent(event)
 
-    def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+    def mouseMoveEvent(self,
+                       event: QMouseEvent
+        ) -> None:  # noqa: N802
         if (
             self._drag_offset is not None
             and event.buttons() & Qt.MouseButton.LeftButton
@@ -125,11 +130,15 @@ class WindowTitleBar(QWidget):
             return
         super().mouseMoveEvent(event)
 
-    def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+    def mouseReleaseEvent(self,
+                          event: QMouseEvent
+        ) -> None:  # noqa: N802
         self._drag_offset = None
         super().mouseReleaseEvent(event)
 
-    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+    def mouseDoubleClickEvent(self,
+                              event: QMouseEvent
+        ) -> None:  # noqa: N802
         if event.button() == Qt.MouseButton.LeftButton:
             self.toggle_maximized()
             event.accept()
@@ -140,7 +149,9 @@ class WindowTitleBar(QWidget):
 class OverlayWindowTitleBar(WindowTitleBar):
     """Title bar overlaid above an existing dialog layout."""
 
-    def __init__(self, window: QWidget) -> None:
+    def __init__(self,
+                 window: QWidget
+        ) -> None:
         super().__init__(window)
         self._window.installEventFilter(self)
         self._sync_geometry()
@@ -150,7 +161,10 @@ class OverlayWindowTitleBar(WindowTitleBar):
     def _sync_geometry(self) -> None:
         self.setGeometry(1, 1, max(self._window.width() - 2, 0), 34)
 
-    def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
+    def eventFilter(self,
+                    watched: QObject,
+                    event: QEvent
+        ) -> bool:  # noqa: N802
         if watched is self._window:
             if event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
                 self._sync_geometry()
@@ -163,7 +177,9 @@ class OverlayWindowTitleBar(WindowTitleBar):
 class FramelessWindowController(QObject):
     """Round a frameless window and resize it from every edge and corner."""
 
-    def __init__(self, window: QWidget) -> None:
+    def __init__(self,
+                 window: QWidget
+        ) -> None:
         super().__init__(window)
         self.window = window
         self._manual_resize_edges = Qt.Edges()
@@ -190,7 +206,9 @@ class FramelessWindowController(QObject):
         path.addRoundedRect(bounds, _CORNER_RADIUS, _CORNER_RADIUS)
         self.window.setMask(QRegion(path.toFillPolygon().toPolygon()))
 
-    def edges_at(self, global_position: QPoint) -> Qt.Edges:
+    def edges_at(self,
+                 global_position: QPoint
+        ) -> Qt.Edges:
         if _is_maximized(self.window) or self.window.isFullScreen():
             return Qt.Edges()
         position = self.window.mapFromGlobal(global_position)
@@ -205,7 +223,10 @@ class FramelessWindowController(QObject):
             edges |= Qt.Edge.BottomEdge
         return edges
 
-    def _set_resize_cursor(self, edges: Qt.Edges, widget: QWidget) -> None:
+    def _set_resize_cursor(self,
+                           edges: Qt.Edges,
+                           widget: QWidget
+        ) -> None:
         if not edges:
             self._restore_cursor()
             return
@@ -237,7 +258,10 @@ class FramelessWindowController(QObject):
                 pass
         self._cursor_widget = None
 
-    def _begin_resize(self, edges: Qt.Edges, global_position: QPoint) -> bool:
+    def _begin_resize(self,
+                      edges: Qt.Edges,
+                      global_position: QPoint
+        ) -> bool:
         handle = self.window.windowHandle()
         if handle is not None and handle.startSystemResize(edges):
             return True
@@ -247,7 +271,9 @@ class FramelessWindowController(QObject):
         self.window.grabMouse()
         return True
 
-    def _resize_manually(self, global_position: QPoint) -> None:
+    def _resize_manually(self,
+                         global_position: QPoint
+        ) -> None:
         delta = global_position - self._resize_origin
         original = self._resize_geometry
         x_coordinate = original.x()
@@ -271,7 +297,10 @@ class FramelessWindowController(QObject):
             height = max(minimum_height, height + delta.y())
         self.window.setGeometry(x_coordinate, y_coordinate, width, height)
 
-    def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
+    def eventFilter(self,
+                    watched: QObject,
+                    event: QEvent
+        ) -> bool:  # noqa: N802
         if watched is self.window and event.type() in (
             QEvent.Type.Resize,
             QEvent.Type.Show,
@@ -311,9 +340,7 @@ class FramelessWindowController(QObject):
         self._restore_cursor()
 
 
-def install_dialog_window_frame(
-    dialog: QWidget,
-) -> tuple[OverlayWindowTitleBar, FramelessWindowController]:
+def install_dialog_window_frame(dialog: QWidget) -> tuple[OverlayWindowTitleBar, FramelessWindowController]:
     """Add black rounded chrome and full-edge resizing to a Qt dialog."""
 
     dialog.setContentsMargins(1, 35, 1, 1)

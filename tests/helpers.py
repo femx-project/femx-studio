@@ -11,10 +11,9 @@ from vtk.util.numpy_support import numpy_to_vtk
 from femx_studio.model import Boundary, BoundarySource, BoundaryType, SurfaceModel
 
 
-def surface_from_triangles(
-    points: list[tuple[float, float, float]],
-    triangles: list[tuple[int, int, int]],
-) -> SurfaceModel:
+def surface_from_triangles(points: list[tuple[float, float, float]],
+                           triangles: list[tuple[int, int, int]]
+    ) -> SurfaceModel:
     """Build a single-boundary surface for topology failure tests."""
 
     vtk_points = vtkPoints()
@@ -43,13 +42,12 @@ def surface_from_triangles(
     )
 
 
-def cylinder_surface(
-    resolution: int = 24,
-    radius: float = 1.0,
-    length: float = 2.0,
-    cap_bottom: bool = True,
-    cap_top: bool = True,
-) -> SurfaceModel:
+def cylinder_surface(resolution: int = 24,
+                     radius: float = 1.0,
+                     length: float = 2.0,
+                     cap_bottom: bool = True,
+                     cap_top: bool = True
+    ) -> SurfaceModel:
     """Return an outward-oriented cylinder with optional labeled caps."""
 
     if resolution < 3:
@@ -142,21 +140,19 @@ def cylinder_surface(
     )
 
 
-def capped_cylinder_surface(
-    resolution: int = 24,
-    radius: float = 1.0,
-    length: float = 2.0,
-) -> SurfaceModel:
+def capped_cylinder_surface(resolution: int = 24,
+                            radius: float = 1.0,
+                            length: float = 2.0
+    ) -> SurfaceModel:
     """Return an outward-oriented cylinder with two labeled caps."""
 
     return cylinder_surface(resolution, radius, length)
 
 
-def open_cylinder_surface(
-    resolution: int = 24,
-    radius: float = 1.0,
-    length: float = 2.0,
-) -> SurfaceModel:
+def open_cylinder_surface(resolution: int = 24,
+                          radius: float = 1.0,
+                          length: float = 2.0
+    ) -> SurfaceModel:
     """Return an outward-oriented cylinder with two open ends."""
 
     return cylinder_surface(

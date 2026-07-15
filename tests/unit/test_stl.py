@@ -10,7 +10,9 @@ from tests.helpers import capped_cylinder_surface
 
 
 @pytest.mark.parametrize("binary", [False, True])
-def test_loads_ascii_and_binary_stl_as_wall(tmp_path: Path, binary: bool) -> None:
+def test_loads_ascii_and_binary_stl_as_wall(tmp_path: Path,
+                                            binary: bool
+    ) -> None:
     source = capped_cylinder_surface(resolution=12)
     path = tmp_path / ("cylinder-binary.stl" if binary else "cylinder-ascii.stl")
     writer = vtkSTLWriter()

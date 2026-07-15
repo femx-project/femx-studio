@@ -57,10 +57,9 @@ def _loop_edges(point_ids: tuple[int, ...]) -> set[tuple[int, int]]:
     }
 
 
-def _validate_opening_selection(
-    surface: SurfaceModel,
-    openings: tuple[OpeningLoop, ...],
-) -> tuple[set[tuple[int, int]], int]:
+def _validate_opening_selection(surface: SurfaceModel,
+                                openings: tuple[OpeningLoop, ...]
+    ) -> tuple[set[tuple[int, int]], int]:
     topology = build_edge_topology(surface)
     available = {tuple(int(value) for value in edge) for edge in topology.boundary_edges}
     selected: set[tuple[int, int]] = set()
@@ -91,7 +90,9 @@ def _validate_opening_selection(
     return selected, len(available)
 
 
-def _triangulate_loop(surface: SurfaceModel, opening: OpeningLoop) -> np.ndarray:
+def _triangulate_loop(surface: SurfaceModel,
+                      opening: OpeningLoop
+    ) -> np.ndarray:
     point_ids = np.asarray(opening.point_ids, dtype=np.int64)
     coordinates = surface.points()[point_ids]
     normal = np.asarray(opening.plane_normal, dtype=float)
@@ -102,7 +103,9 @@ def _triangulate_loop(surface: SurfaceModel, opening: OpeningLoop) -> np.ndarray
     second_axis = np.cross(normal, first_axis)
     projected = np.column_stack((coordinates @ first_axis, coordinates @ second_axis))
 
-    def cross2d(first: np.ndarray, second: np.ndarray) -> float:
+    def cross2d(first: np.ndarray,
+                second: np.ndarray
+        ) -> float:
         return float(first[0] * second[1] - first[1] * second[0])
 
     following = np.roll(projected, -1, axis=0)
@@ -197,9 +200,7 @@ def _triangulate_loop(surface: SurfaceModel, opening: OpeningLoop) -> np.ndarray
 
     failed_states: set[tuple[int, ...]] = set()
 
-    def triangulate_tail(
-        state: tuple[int, ...],
-    ) -> tuple[tuple[int, int, int], ...] | None:
+    def triangulate_tail(state: tuple[int, ...]) -> tuple[tuple[int, int, int], ...] | None:
         if state in failed_states:
             return None
         if len(state) == 3:
@@ -244,10 +245,9 @@ def _triangulate_loop(surface: SurfaceModel, opening: OpeningLoop) -> np.ndarray
     return result
 
 
-def _opening_frame(
-    surface: SurfaceModel,
-    opening: OpeningLoop,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+def _opening_frame(surface: SurfaceModel,
+                   opening: OpeningLoop
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     coordinates = surface.points()[np.asarray(opening.point_ids, dtype=np.int64)]
     center = coordinates.mean(axis=0)
     normal = np.asarray(opening.plane_normal, dtype=float)
@@ -265,11 +265,10 @@ def _opening_frame(
     return center, first_axis, second_axis, projected
 
 
-def _cap_target_size(
-    surface: SurfaceModel,
-    opening: OpeningLoop,
-    requested_size: float | None,
-) -> float:
+def _cap_target_size(surface: SurfaceModel,
+                     opening: OpeningLoop,
+                     requested_size: float | None
+    ) -> float:
     if requested_size is not None:
         if not np.isfinite(requested_size) or requested_size <= 0.0:
             raise CapGenerationError("cap target size must be positive and finite")
@@ -310,12 +309,11 @@ def _cap_target_size(
     return target_size
 
 
-def _remesh_opening(
-    surface: SurfaceModel,
-    opening: OpeningLoop,
-    first_interior_point_id: int,
-    target_size: float | None,
-) -> _CapMesh:
+def _remesh_opening(surface: SurfaceModel,
+                    opening: OpeningLoop,
+                    first_interior_point_id: int,
+                    target_size: float | None
+    ) -> _CapMesh:
     """Fill one fixed rim with a target-sized planar triangle mesh."""
 
     if gmsh.isInitialized():
@@ -437,11 +435,10 @@ def _remesh_opening(
         gmsh.finalize()
 
 
-def _orient_cap(
-    triangles: np.ndarray,
-    opening: OpeningLoop,
-    directed_surface_edges: dict[tuple[int, int], tuple[int, int]],
-) -> np.ndarray:
+def _orient_cap(triangles: np.ndarray,
+                opening: OpeningLoop,
+                directed_surface_edges: dict[tuple[int, int], tuple[int, int]]
+    ) -> np.ndarray:
     directed_cap_edges = np.concatenate(
         (
             triangles[:, [0, 1]],
@@ -473,12 +470,11 @@ def _orient_cap(
     return triangles
 
 
-def _make_poly_data(
-    source: SurfaceModel,
-    point_coordinates: np.ndarray,
-    triangles: np.ndarray,
-    boundary_ids: np.ndarray,
-) -> vtkPolyData:
+def _make_poly_data(source: SurfaceModel,
+                    point_coordinates: np.ndarray,
+                    triangles: np.ndarray,
+                    boundary_ids: np.ndarray
+    ) -> vtkPolyData:
     points = vtkPoints()
     points.SetData(numpy_to_vtk(point_coordinates, deep=True))
 
@@ -507,11 +503,10 @@ def _make_poly_data(
     return output
 
 
-def _boundary_names(
-    surface: SurfaceModel,
-    new_ids: tuple[int, ...],
-    names: Sequence[str] | None,
-) -> tuple[str, ...]:
+def _boundary_names(surface: SurfaceModel,
+                    new_ids: tuple[int, ...],
+                    names: Sequence[str] | None
+    ) -> tuple[str, ...]:
     if names is not None:
         if len(names) != len(new_ids):
             raise CapGenerationError("boundary_names must match the number of openings")
@@ -527,11 +522,10 @@ def _boundary_names(
     return result
 
 
-def _boundary_sources(
-    new_ids: tuple[int, ...],
-    source: BoundarySource,
-    boundary_sources: Sequence[BoundarySource] | None,
-) -> tuple[BoundarySource, ...]:
+def _boundary_sources(new_ids: tuple[int, ...],
+                      source: BoundarySource,
+                      boundary_sources: Sequence[BoundarySource] | None
+    ) -> tuple[BoundarySource, ...]:
     if boundary_sources is None:
         return (BoundarySource(source),) * len(new_ids)
     if len(boundary_sources) != len(new_ids):
@@ -546,14 +540,13 @@ def _boundary_sources(
         ) from error
 
 
-def cap_openings(
-    surface: SurfaceModel,
-    openings: Iterable[OpeningLoop] | None = None,
-    boundary_names: Sequence[str] | None = None,
-    source: BoundarySource = BoundarySource.ORIGINAL_OPENING,
-    boundary_sources: Sequence[BoundarySource] | None = None,
-    target_size: float | None = None,
-) -> CapResult:
+def cap_openings(surface: SurfaceModel,
+                 openings: Iterable[OpeningLoop] | None = None,
+                 boundary_names: Sequence[str] | None = None,
+                 source: BoundarySource = BoundarySource.ORIGINAL_OPENING,
+                 boundary_sources: Sequence[BoundarySource] | None = None,
+                 target_size: float | None = None
+    ) -> CapResult:
     """Attach a separate labeled cap to each selected opening.
 
     The input surface is not modified. If ``openings`` is omitted, every

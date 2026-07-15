@@ -38,7 +38,9 @@ def _read_poly_data(path: Path) -> vtkPolyData:
     return output
 
 
-def load_ply(path: str | Path, length_unit: str = "mm") -> SurfaceModel:
+def load_ply(path: str | Path,
+             length_unit: str = "mm"
+    ) -> SurfaceModel:
     """Load an ASCII or binary PLY and label every triangle as ``wall``."""
 
     source = Path(path).expanduser().resolve()
