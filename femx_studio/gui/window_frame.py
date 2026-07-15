@@ -15,6 +15,11 @@ from PySide6.QtWidgets import (
 
 _CORNER_RADIUS = 10.0
 _RESIZE_MARGIN = 7
+_MAXIMIZED_PROPERTY = "framelessMaximized"
+
+
+def _is_maximized(window: QWidget) -> bool:
+    return window.isMaximized() or bool(window.property(_MAXIMIZED_PROPERTY))
 
 
 class WindowTitleBar(QWidget):
@@ -27,6 +32,7 @@ class WindowTitleBar(QWidget):
         self.setFixedHeight(34)
         self._window = window
         self._drag_offset: QPoint | None = None
+        self._normal_geometry: QRect | None = None
 
         self.title_label = QLabel(window.windowTitle())
         self.title_label.setObjectName("windowTitleLabel")
@@ -76,19 +82,25 @@ class WindowTitleBar(QWidget):
         return button
 
     def update_maximize_button(self) -> None:
-        maximized = self._window.isMaximized()
+        maximized = _is_maximized(self._window)
         self.maximize_button.setText("❐" if maximized else "□")
         self.maximize_button.setToolTip("Restore" if maximized else "Maximize")
 
     def toggle_maximized(self) -> None:
         if self._window.isMaximized():
-            self._window.setWindowState(
-                self._window.windowState() & ~Qt.WindowState.WindowMaximized
-            )
+            self._window.showNormal()
+        elif bool(self._window.property(_MAXIMIZED_PROPERTY)):
+            self._window.setProperty(_MAXIMIZED_PROPERTY, False)
+            if self._normal_geometry is not None:
+                self._window.setGeometry(self._normal_geometry)
         else:
-            self._window.setWindowState(
-                self._window.windowState() | Qt.WindowState.WindowMaximized
-            )
+            self._normal_geometry = QRect(self._window.geometry())
+            screen = self._window.screen()
+            if screen is None:
+                return
+            self._window.setProperty(_MAXIMIZED_PROPERTY, True)
+            self._window.clearMask()
+            self._window.setGeometry(screen.availableGeometry())
         self.update_maximize_button()
 
     def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
@@ -106,7 +118,7 @@ class WindowTitleBar(QWidget):
         if (
             self._drag_offset is not None
             and event.buttons() & Qt.MouseButton.LeftButton
-            and not self._window.isMaximized()
+            and not _is_maximized(self._window)
         ):
             self._window.move(event.globalPosition().toPoint() - self._drag_offset)
             event.accept()
@@ -170,7 +182,7 @@ class FramelessWindowController(QObject):
         self.update_window_mask()
 
     def update_window_mask(self) -> None:
-        if self.window.isMaximized() or self.window.isFullScreen():
+        if _is_maximized(self.window) or self.window.isFullScreen():
             self.window.clearMask()
             return
         bounds = QRectF(self.window.rect()).adjusted(0.0, 0.0, -1.0, -1.0)
@@ -179,7 +191,7 @@ class FramelessWindowController(QObject):
         self.window.setMask(QRegion(path.toFillPolygon().toPolygon()))
 
     def edges_at(self, global_position: QPoint) -> Qt.Edges:
-        if self.window.isMaximized() or self.window.isFullScreen():
+        if _is_maximized(self.window) or self.window.isFullScreen():
             return Qt.Edges()
         position = self.window.mapFromGlobal(global_position)
         edges = Qt.Edges()

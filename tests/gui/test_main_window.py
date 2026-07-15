@@ -142,12 +142,18 @@ def test_main_window_uses_black_client_title_bar(qtbot) -> None:
     assert window.height() == original_geometry.height() + 20
     controller._manual_resize_edges = Qt.Edges()
 
-    window.window_title_bar.toggle_maximized()
-    assert window.isMaximized()
-    assert window.window_title_bar.maximize_button.text() == "❐"
-    assert window.mask().isEmpty()
+    normal_geometry = window.geometry()
     window.window_title_bar.toggle_maximized()
     assert not window.isMaximized()
+    assert window.property("framelessMaximized") is True
+    assert window.geometry() == window.screen().availableGeometry()
+    assert window.window_title_bar.maximize_button.text() == "❐"
+    assert window.mask().isEmpty()
+    assert not controller.edges_at(window.mapToGlobal(QPoint(1, 1)))
+    window.window_title_bar.toggle_maximized()
+    assert not window.isMaximized()
+    assert window.property("framelessMaximized") is False
+    assert window.geometry() == normal_geometry
     assert window.window_title_bar.maximize_button.text() == "□"
     assert not window.mask().contains(QPoint(0, 0))
 
