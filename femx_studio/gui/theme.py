@@ -40,6 +40,55 @@ QSplitter#mainSplitter {
     border: 1px solid #000000;
 }
 
+QWidget#workspace {
+    background-color: #0f1114;
+}
+
+QWidget#workspaceBar {
+    min-height: 38px;
+    max-height: 38px;
+    background-color: #111419;
+    border-bottom: 1px solid #303641;
+}
+
+QLabel#workspaceLabel {
+    color: #697482;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 1px;
+}
+
+QTabBar#workspaceTabs {
+    background-color: transparent;
+}
+
+QTabBar#workspaceTabs::tab {
+    min-width: 92px;
+    min-height: 27px;
+    padding: 2px 14px;
+    margin: 4px 3px 3px 0;
+    background-color: transparent;
+    color: #9da6b2;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    font-weight: 600;
+}
+
+QTabBar#workspaceTabs::tab:hover {
+    background-color: #202631;
+    color: #eef8ff;
+    border-color: #303a49;
+}
+
+QTabBar#workspaceTabs::tab:selected {
+    background: qlineargradient(
+        x1: 0, y1: 0, x2: 1, y2: 0,
+        stop: 0 #18384c, stop: 0.55 #263b67, stop: 1 #46346c
+    );
+    color: #ffffff;
+    border-color: #5fcff7;
+}
+
 QWidget#projectPane {
     background-color: #0d0f12;
     border-right: 1px solid #20252c;
@@ -78,8 +127,8 @@ QTreeWidget#projectTree {
 }
 
 QTreeWidget#projectTree::item {
-    height: 34px;
-    padding: 2px 9px;
+    height: 27px;
+    padding: 1px 5px;
     border: 1px solid transparent;
     border-radius: 5px;
 }
@@ -97,6 +146,41 @@ QTreeWidget#projectTree::item:selected {
     );
     color: #ffffff;
     border-color: #5fcff7;
+}
+
+QWidget#activityPanel {
+    background-color: #101318;
+    border-top: 1px solid #303641;
+}
+
+QWidget#activityHeading {
+    min-height: 29px;
+    max-height: 29px;
+    background-color: #111419;
+}
+
+QToolButton#activityToggle {
+    min-height: 23px;
+    padding: 1px 7px;
+    color: #b9c1cc;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 1px;
+}
+
+QLabel#activitySummary {
+    color: #7f8996;
+    font-size: 11px;
+}
+
+QPlainTextEdit#activityLog {
+    padding: 7px 10px;
+    background-color: #0d1014;
+    color: #b7c1cc;
+    border: 0;
+    border-top: 1px solid #242a33;
+    font-family: monospace;
+    font-size: 11px;
 }
 
 QStackedWidget#propertiesStack,

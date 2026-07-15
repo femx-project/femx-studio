@@ -57,6 +57,13 @@ def test_main_window_loads_stl_and_updates_workflow_panels(
     assert window.meshing_panel.output_path == str(path.with_suffix(".msh"))
     assert window.meshing_panel.target_size_spin.suffix() == " cm"
     assert window.meshing_panel.generate_button.isEnabled()
+    assert window.project_root_item.text(0) == "vessel"
+    assert window.source_surface_item.text(0) == "vessel.stl"
+    assert [
+        window.boundaries_item.child(index).text(0)
+        for index in range(window.boundaries_item.childCount())
+    ] == ["wall"]
+    assert "Loaded vessel.stl" in window.activity_log.toPlainText()
 
 
 def test_main_window_loads_ply(qtbot, tmp_path: Path) -> None:
@@ -102,22 +109,49 @@ def test_main_window_uses_black_client_title_bar(qtbot) -> None:
     assert window.main_splitter.widget(0) is window.project_pane
     assert window.main_splitter.widget(1) is window.vtk_view
     assert window.main_splitter.widget(2) is window.properties_pane
+    assert window.centralWidget().objectName() == "workspace"
+    assert window.workspace_tabs.count() == 2
     assert [
-        window.project_tree.topLevelItem(index).text(0)
-        for index in range(window.project_tree.topLevelItemCount())
-    ] == ["Geometry", "Surface Mesh", "Boundaries", "Volume Mesh"]
+        window.workspace_tabs.tabText(index)
+        for index in range(window.workspace_tabs.count())
+    ] == ["Model", "Mesh"]
+    assert window.workspace_tabs.currentIndex() == 0
+    assert window.project_tree.topLevelItemCount() == 1
+    assert window.project_tree.topLevelItem(0) is window.project_root_item
+    assert window.project_root_item.text(0) == "Untitled"
+    assert [
+        window.project_root_item.child(index).text(0)
+        for index in range(window.project_root_item.childCount())
+    ] == ["Geometry", "Boundaries", "Mesh"]
+    assert [
+        window.mesh_item.child(index).text(0)
+        for index in range(window.mesh_item.childCount())
+    ] == ["Surface Mesh", "Volume Mesh"]
     assert window.properties_stack.count() == 4
     assert window.properties_stack.currentIndex() == 0
     assert window.properties_page_title.text() == "Geometry"
     assert window.properties_stack.widget(0).widget().isAncestorOf(
         window.import_panel
     )
-    window.project_tree.setCurrentItem(window.project_tree.topLevelItem(2))
+    window.project_tree.setCurrentItem(window.boundaries_item)
     assert window.properties_stack.currentIndex() == 2
     assert window.properties_page_title.text() == "Boundaries"
     assert window.properties_stack.widget(2).widget().isAncestorOf(
         window.boundary_panel
     )
+    window.workspace_tabs.setCurrentIndex(1)
+    assert window.project_tree.currentItem() is window.surface_mesh_item
+    assert window.properties_stack.currentIndex() == 1
+    assert window.properties_page_title.text() == "Surface Mesh"
+    assert not window.activity_log.isVisible()
+    assert window.activity_summary.text() == "Ready"
+    window.activity_toggle.click()
+    assert window.activity_log.isVisible()
+    assert window.activity_toggle.arrowType() == Qt.ArrowType.DownArrow
+    assert window.activity_log.toPlainText() == "Ready"
+    window.activity_toggle.click()
+    assert not window.activity_log.isVisible()
+    assert window.activity_toggle.arrowType() == Qt.ArrowType.RightArrow
 
     controller = window.window_frame_controller
     resize_points = {
@@ -353,7 +387,12 @@ def test_opening_workflow_updates_overlay_caps_and_boundaries(
     assert window.validation_panel.status_value.text() == "Ready for volume meshing"
     assert window.meshing_panel.generate_button.isEnabled()
 
-    window.boundary_panel.table.selectRow(1)
+    assert window.boundaries_item.childCount() == 3
+    boundary_tree_item = window._boundary_tree_items[1]
+    window.project_tree.setCurrentItem(boundary_tree_item)
+    assert window.workspace_tabs.currentIndex() == 0
+    assert window.properties_stack.currentIndex() == 2
+    assert window.properties_page_title.text() == boundary_tree_item.text(0)
     assert window.boundary_panel.selected_boundary_id == 1
     assert window.vtk_view.selected_boundary_id == 1
     assert window.vtk_view.selection_actor.GetVisibility()
@@ -377,6 +416,7 @@ def test_opening_workflow_updates_overlay_caps_and_boundaries(
     assert window.session.surface.boundaries[1].name == "inlet"
     assert window.session.surface.boundaries[1].kind.value == "inlet"
     assert window.boundary_panel.table.item(1, 0).text() == "inlet"
+    assert window._boundary_tree_items[1].text(0) == "inlet"
     assert window.boundary_panel.selected_boundary_id == 1
     assert window.vtk_view.selected_boundary_id == 1
 
@@ -386,6 +426,10 @@ def test_opening_workflow_updates_overlay_caps_and_boundaries(
     assert window.vtk_view.selected_boundary_id is None
     assert not window.vtk_view.selection_actor.GetVisibility()
     assert not window.boundary_panel.name_edit.isEnabled()
+    assert window.project_tree.currentItem() is window.boundaries_item
+
+    window.boundary_panel.table.selectRow(1)
+    assert window.project_tree.currentItem() is window._boundary_tree_items[1]
 
 
 def test_boundary_panel_toggles_selected_row_on_second_click(qtbot) -> None:
@@ -501,3 +545,6 @@ def test_generates_volume_mesh_from_main_window(qtbot, tmp_path: Path) -> None:
     assert window.meshing_panel.generate_button.isEnabled()
     assert window.meshing_panel.status_value.text().startswith("Wrote ")
     assert "tetrahedra" in window.statusBar().currentMessage()
+    assert window.volume_mesh_output_item is not None
+    assert window.volume_mesh_output_item.text(0) == "generated.msh"
+    assert window.volume_mesh_output_item.parent() is window.volume_mesh_item

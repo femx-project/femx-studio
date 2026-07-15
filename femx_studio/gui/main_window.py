@@ -22,13 +22,17 @@ from PySide6.QtWidgets import (
     QDialog,
     QDoubleSpinBox,
     QFileDialog,
+    QHBoxLayout,
     QLabel,
     QMainWindow,
     QMenuBar,
     QMessageBox,
+    QPlainTextEdit,
     QScrollArea,
+    QSizePolicy,
     QSplitter,
     QStackedWidget,
+    QTabBar,
     QToolBar,
     QToolButton,
     QTreeWidget,
@@ -53,6 +57,21 @@ from femx_studio.gui.window_frame import (
     WindowTitleBar,
     install_dialog_window_frame,
 )
+from femx_studio.meshing import GmshMeshSummary
+from femx_studio.model import SurfaceModel
+
+
+_PAGE_ROLE = int(Qt.ItemDataRole.UserRole)
+_WORKSPACE_ROLE = _PAGE_ROLE + 1
+_BOUNDARY_ID_ROLE = _PAGE_ROLE + 2
+
+_GEOMETRY_PAGE = 0
+_SURFACE_MESH_PAGE = 1
+_BOUNDARIES_PAGE = 2
+_VOLUME_MESH_PAGE = 3
+
+_MODEL_WORKSPACE = 0
+_MESH_WORKSPACE = 1
 
 
 def _navigation_icon(direction: str) -> QIcon:
@@ -134,7 +153,7 @@ class MainWindow(QMainWindow):
         self._build_central_widget()
         self._build_actions()
         self._connect_session()
-        self.statusBar().showMessage("Ready")
+        self._show_status_message("Ready")
         self.statusBar().setSizeGripEnabled(True)
         self.window_frame_controller = FramelessWindowController(self)
 
@@ -172,6 +191,23 @@ class MainWindow(QMainWindow):
         self.move(available.center() - self.rect().center())
 
     def _build_central_widget(self) -> None:
+        self.workspace_bar = QWidget()
+        self.workspace_bar.setObjectName("workspaceBar")
+        workspace_layout = QHBoxLayout(self.workspace_bar)
+        workspace_layout.setContentsMargins(12, 0, 12, 0)
+        workspace_layout.setSpacing(12)
+        workspace_label = QLabel("WORKSPACE")
+        workspace_label.setObjectName("workspaceLabel")
+        self.workspace_tabs = QTabBar()
+        self.workspace_tabs.setObjectName("workspaceTabs")
+        self.workspace_tabs.setDrawBase(False)
+        self.workspace_tabs.setExpanding(False)
+        self.workspace_tabs.addTab("Model")
+        self.workspace_tabs.addTab("Mesh")
+        workspace_layout.addWidget(workspace_label)
+        workspace_layout.addWidget(self.workspace_tabs)
+        workspace_layout.addStretch(1)
+
         self.project_pane = QWidget()
         self.project_pane.setObjectName("projectPane")
         self.project_pane.setMinimumWidth(170)
@@ -185,8 +221,8 @@ class MainWindow(QMainWindow):
         self.project_tree = QTreeWidget()
         self.project_tree.setObjectName("projectTree")
         self.project_tree.setHeaderHidden(True)
-        self.project_tree.setRootIsDecorated(False)
-        self.project_tree.setIndentation(0)
+        self.project_tree.setRootIsDecorated(True)
+        self.project_tree.setIndentation(15)
         self.project_tree.setUniformRowHeights(True)
         project_layout.addWidget(project_title)
         project_layout.addWidget(self.project_tree, 1)
@@ -222,14 +258,82 @@ class MainWindow(QMainWindow):
             ("Boundaries", (self.boundary_panel,)),
             ("Volume Mesh", (self.meshing_panel,)),
         )
-        for page_index, (title, panels) in enumerate(page_definitions):
+        for _title, panels in page_definitions:
             self.properties_stack.addWidget(self._property_page(panels))
-            item = QTreeWidgetItem((title,))
-            item.setData(0, Qt.ItemDataRole.UserRole, page_index)
-            self.project_tree.addTopLevelItem(item)
+
+        self.project_root_item = QTreeWidgetItem(("Untitled",))
+        root_font = self.project_root_item.font(0)
+        root_font.setBold(True)
+        self.project_root_item.setFont(0, root_font)
+        self._configure_project_item(
+            self.project_root_item,
+            _GEOMETRY_PAGE,
+            _MODEL_WORKSPACE,
+        )
+        self.project_tree.addTopLevelItem(self.project_root_item)
+
+        self.geometry_item = QTreeWidgetItem(("Geometry",))
+        self._configure_project_item(
+            self.geometry_item,
+            _GEOMETRY_PAGE,
+            _MODEL_WORKSPACE,
+        )
+        self.project_root_item.addChild(self.geometry_item)
+        self.source_surface_item = QTreeWidgetItem(("No surface loaded",))
+        self._configure_project_item(
+            self.source_surface_item,
+            _GEOMETRY_PAGE,
+            _MODEL_WORKSPACE,
+        )
+        self.geometry_item.addChild(self.source_surface_item)
+
+        self.boundaries_item = QTreeWidgetItem(("Boundaries",))
+        self._configure_project_item(
+            self.boundaries_item,
+            _BOUNDARIES_PAGE,
+            _MODEL_WORKSPACE,
+        )
+        self.project_root_item.addChild(self.boundaries_item)
+        self.no_boundaries_item = QTreeWidgetItem(("No boundaries",))
+        self._configure_project_item(
+            self.no_boundaries_item,
+            _BOUNDARIES_PAGE,
+            _MODEL_WORKSPACE,
+        )
+        self.boundaries_item.addChild(self.no_boundaries_item)
+        self._boundary_tree_items: dict[int, QTreeWidgetItem] = {}
+
+        self.mesh_item = QTreeWidgetItem(("Mesh",))
+        self._configure_project_item(
+            self.mesh_item,
+            _SURFACE_MESH_PAGE,
+            _MESH_WORKSPACE,
+        )
+        self.project_root_item.addChild(self.mesh_item)
+        self.surface_mesh_item = QTreeWidgetItem(("Surface Mesh",))
+        self._configure_project_item(
+            self.surface_mesh_item,
+            _SURFACE_MESH_PAGE,
+            _MESH_WORKSPACE,
+        )
+        self.mesh_item.addChild(self.surface_mesh_item)
+        self.volume_mesh_item = QTreeWidgetItem(("Volume Mesh",))
+        self._configure_project_item(
+            self.volume_mesh_item,
+            _VOLUME_MESH_PAGE,
+            _MESH_WORKSPACE,
+        )
+        self.mesh_item.addChild(self.volume_mesh_item)
+        self.volume_mesh_output_item: QTreeWidgetItem | None = None
+
+        self.project_root_item.setExpanded(True)
+        self.geometry_item.setExpanded(True)
+        self.boundaries_item.setExpanded(True)
+        self.mesh_item.setExpanded(True)
 
         self.project_tree.currentItemChanged.connect(self._show_property_page)
-        self.project_tree.setCurrentItem(self.project_tree.topLevelItem(0))
+        self.workspace_tabs.currentChanged.connect(self._switch_workspace)
+        self.project_tree.setCurrentItem(self.geometry_item)
 
         self.main_splitter = QSplitter(Qt.Orientation.Horizontal)
         self.main_splitter.setObjectName("mainSplitter")
@@ -244,7 +348,64 @@ class MainWindow(QMainWindow):
         for index in range(3):
             self.main_splitter.setCollapsible(index, False)
         self.main_splitter.setSizes((210, 650, 340))
-        self.setCentralWidget(self.main_splitter)
+
+        self.activity_panel = QWidget()
+        self.activity_panel.setObjectName("activityPanel")
+        activity_layout = QVBoxLayout(self.activity_panel)
+        activity_layout.setContentsMargins(0, 0, 0, 0)
+        activity_layout.setSpacing(0)
+        activity_heading = QWidget()
+        activity_heading.setObjectName("activityHeading")
+        activity_heading_layout = QHBoxLayout(activity_heading)
+        activity_heading_layout.setContentsMargins(8, 0, 12, 0)
+        activity_heading_layout.setSpacing(8)
+        self.activity_toggle = QToolButton()
+        self.activity_toggle.setObjectName("activityToggle")
+        self.activity_toggle.setText("MESSAGES")
+        self.activity_toggle.setCheckable(True)
+        self.activity_toggle.setArrowType(Qt.ArrowType.RightArrow)
+        self.activity_toggle.setToolButtonStyle(
+            Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+        )
+        self.activity_summary = QLabel("Ready")
+        self.activity_summary.setObjectName("activitySummary")
+        self.activity_summary.setSizePolicy(
+            QSizePolicy.Policy.Ignored,
+            QSizePolicy.Policy.Preferred,
+        )
+        activity_heading_layout.addWidget(self.activity_toggle)
+        activity_heading_layout.addWidget(self.activity_summary, 1)
+
+        self.activity_log = QPlainTextEdit()
+        self.activity_log.setObjectName("activityLog")
+        self.activity_log.setReadOnly(True)
+        self.activity_log.setMaximumBlockCount(300)
+        self.activity_log.setVisible(False)
+        self.activity_log.setFixedHeight(115)
+        activity_layout.addWidget(activity_heading)
+        activity_layout.addWidget(self.activity_log)
+        self.activity_toggle.toggled.connect(self._set_activity_expanded)
+
+        workspace = QWidget()
+        workspace.setObjectName("workspace")
+        layout = QVBoxLayout(workspace)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addWidget(self.workspace_bar)
+        layout.addWidget(self.main_splitter, 1)
+        layout.addWidget(self.activity_panel)
+        self.setCentralWidget(workspace)
+
+    @staticmethod
+    def _configure_project_item(
+        item: QTreeWidgetItem,
+        page_index: int,
+        workspace_index: int,
+    ) -> None:
+        """Associate one project object with its contextual property page."""
+
+        item.setData(0, _PAGE_ROLE, page_index)
+        item.setData(0, _WORKSPACE_ROLE, workspace_index)
 
     def _property_page(self, panels: tuple[QWidget, ...]) -> QScrollArea:
         """Wrap one group of existing controls in a scrollable property page."""
@@ -274,11 +435,135 @@ class MainWindow(QMainWindow):
 
         if current is None:
             return
-        page_index = current.data(0, Qt.ItemDataRole.UserRole)
+        page_index = current.data(0, _PAGE_ROLE)
         if not isinstance(page_index, int):
             return
         self.properties_stack.setCurrentIndex(page_index)
         self.properties_page_title.setText(current.text(0))
+        workspace_index = current.data(0, _WORKSPACE_ROLE)
+        if (
+            isinstance(workspace_index, int)
+            and self.workspace_tabs.currentIndex() != workspace_index
+        ):
+            self.workspace_tabs.blockSignals(True)
+            self.workspace_tabs.setCurrentIndex(workspace_index)
+            self.workspace_tabs.blockSignals(False)
+
+        boundary_id = current.data(0, _BOUNDARY_ID_ROLE)
+        if isinstance(boundary_id, int):
+            self.boundary_panel.select_boundary(boundary_id)
+        elif self.boundary_panel.selected_boundary_id is not None:
+            self.boundary_panel.select_boundary(None)
+
+    def _sync_project_boundary_selection(self, boundary_id: object) -> None:
+        """Keep table selections represented by the corresponding tree object."""
+
+        if isinstance(boundary_id, int):
+            item = self._boundary_tree_items.get(boundary_id)
+            if item is not None and self.project_tree.currentItem() is not item:
+                self.project_tree.setCurrentItem(item)
+            return
+        current = self.project_tree.currentItem()
+        if (
+            current is not None
+            and isinstance(current.data(0, _BOUNDARY_ID_ROLE), int)
+        ):
+            self.project_tree.setCurrentItem(self.boundaries_item)
+
+    def _switch_workspace(self, workspace_index: int) -> None:
+        """Open the default project object for the selected workspace."""
+
+        target = {
+            _MODEL_WORKSPACE: self.geometry_item,
+            _MESH_WORKSPACE: self.surface_mesh_item,
+        }.get(workspace_index)
+        if target is not None:
+            self.project_tree.setCurrentItem(target)
+
+    def _set_activity_expanded(self, expanded: bool) -> None:
+        """Expand or collapse the persistent processing-message drawer."""
+
+        self.activity_toggle.setArrowType(
+            Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
+        )
+        self.activity_log.setVisible(expanded)
+
+    def _show_status_message(self, message: str) -> None:
+        """Show the latest message and retain it in the activity history."""
+
+        self.statusBar().showMessage(message)
+        self.activity_summary.setText(message)
+        self.activity_log.appendPlainText(message)
+
+    def _update_project_source(self, source_path: str) -> None:
+        """Represent the loaded source as a project object."""
+
+        path = Path(source_path)
+        self.project_root_item.setText(0, path.stem)
+        self.source_surface_item.setText(0, path.name)
+        self.source_surface_item.setToolTip(0, str(path))
+        if self.volume_mesh_output_item is not None:
+            self.volume_mesh_item.removeChild(self.volume_mesh_output_item)
+            self.volume_mesh_output_item = None
+        self.project_tree.setCurrentItem(self.source_surface_item)
+
+    def _update_project_surface(self, surface: SurfaceModel) -> None:
+        """Refresh surface and boundary objects after a processing operation."""
+
+        if self.volume_mesh_output_item is not None:
+            self.volume_mesh_item.removeChild(self.volume_mesh_output_item)
+            self.volume_mesh_output_item = None
+        self.surface_mesh_item.setToolTip(
+            0,
+            f"{surface.num_triangles:,} surface triangles",
+        )
+        selected_boundary_id = self.boundary_panel.selected_boundary_id
+        self.boundaries_item.takeChildren()
+        self.no_boundaries_item = None
+        self._boundary_tree_items = {}
+        for boundary_id, boundary in sorted(surface.boundaries.items()):
+            item = QTreeWidgetItem((boundary.name,))
+            self._configure_project_item(
+                item,
+                _BOUNDARIES_PAGE,
+                _MODEL_WORKSPACE,
+            )
+            item.setData(0, _BOUNDARY_ID_ROLE, boundary_id)
+            item.setToolTip(
+                0,
+                f"ID {boundary_id} · {boundary.kind.value}",
+            )
+            self.boundaries_item.addChild(item)
+            self._boundary_tree_items[boundary_id] = item
+        if not self._boundary_tree_items:
+            self.no_boundaries_item = QTreeWidgetItem(("No boundaries",))
+            self._configure_project_item(
+                self.no_boundaries_item,
+                _BOUNDARIES_PAGE,
+                _MODEL_WORKSPACE,
+            )
+            self.boundaries_item.addChild(self.no_boundaries_item)
+        elif selected_boundary_id in self._boundary_tree_items:
+            self.project_tree.setCurrentItem(
+                self._boundary_tree_items[selected_boundary_id]
+            )
+        self.boundaries_item.setExpanded(True)
+
+    def _update_project_mesh(self, summary: GmshMeshSummary) -> None:
+        """Add the generated volume mesh to the project hierarchy."""
+
+        if self.volume_mesh_output_item is not None:
+            self.volume_mesh_item.removeChild(self.volume_mesh_output_item)
+        path = summary.output_path
+        self.volume_mesh_output_item = QTreeWidgetItem((path.name,))
+        self._configure_project_item(
+            self.volume_mesh_output_item,
+            _VOLUME_MESH_PAGE,
+            _MESH_WORKSPACE,
+        )
+        self.volume_mesh_output_item.setToolTip(0, str(path))
+        self.volume_mesh_item.addChild(self.volume_mesh_output_item)
+        self.volume_mesh_item.setExpanded(True)
 
     def _build_actions(self) -> None:
         self.open_action = QAction("Open Surface…", self)
@@ -366,7 +651,9 @@ class MainWindow(QMainWindow):
     def _connect_session(self) -> None:
         self.session.source_changed.connect(self.import_panel.set_source_path)
         self.session.source_changed.connect(self.meshing_panel.set_source_path)
+        self.session.source_changed.connect(self._update_project_source)
         self.session.surface_changed.connect(self.vtk_view.set_surface)
+        self.session.surface_changed.connect(self._update_project_surface)
         self.session.surface_changed.connect(lambda _surface: self.fit_action.setEnabled(True))
         self.session.surface_changed.connect(self.openings_panel.set_surface_available)
         self.session.surface_changed.connect(self.cut_panel.set_surface_available)
@@ -380,6 +667,7 @@ class MainWindow(QMainWindow):
         self.session.openings_changed.connect(self.vtk_view.set_openings)
         self.session.boundaries_changed.connect(self.boundary_panel.set_surface)
         self.session.boundaries_changed.connect(self.vtk_view.update_boundary_metadata)
+        self.session.boundaries_changed.connect(self._update_project_surface)
         self.session.cut_undo_available_changed.connect(
             self.cut_panel.set_undo_available
         )
@@ -388,11 +676,15 @@ class MainWindow(QMainWindow):
         )
         self.session.surface_remeshed.connect(self.remesh_panel.set_result)
         self.session.mesh_generated.connect(self.meshing_panel.set_generated_summary)
+        self.session.mesh_generated.connect(self._update_project_mesh)
         self.boundary_panel.selection_changed.connect(
             self.vtk_view.set_selected_boundary
         )
+        self.boundary_panel.selection_changed.connect(
+            self._sync_project_boundary_selection
+        )
         self.boundary_panel.update_requested.connect(self.update_boundary)
-        self.session.status_message.connect(self.statusBar().showMessage)
+        self.session.status_message.connect(self._show_status_message)
 
     def _choose_surface(self) -> None:
         dialog = QFileDialog(
@@ -451,7 +743,7 @@ class MainWindow(QMainWindow):
         try:
             self.session.load_surface(path, length_unit)
         except Exception as error:  # GUI boundary: preserve the previous valid session
-            self.statusBar().showMessage("Surface import failed")
+            self._show_status_message("Surface import failed")
             QMessageBox.critical(self, "Could not open surface", str(error))
             return False
         return True
@@ -467,7 +759,7 @@ class MainWindow(QMainWindow):
         try:
             self.session.detect_openings()
         except Exception as error:
-            self.statusBar().showMessage("Opening detection failed")
+            self._show_status_message("Opening detection failed")
             QMessageBox.critical(self, "Could not detect openings", str(error))
             return False
         return True
@@ -478,11 +770,11 @@ class MainWindow(QMainWindow):
         try:
             self.vtk_view.start_plane_cut()
         except Exception as error:
-            self.statusBar().showMessage("Could not start plane cut")
+            self._show_status_message("Could not start plane cut")
             QMessageBox.critical(self, "Could not start plane cut", str(error))
             return False
         self.cut_panel.set_active(True)
-        self.statusBar().showMessage("Drag or rotate the plane, then apply the cut")
+        self._show_status_message("Drag or rotate the plane, then apply the cut")
         return True
 
     def flip_plane_cut_side(self) -> bool:
@@ -506,7 +798,7 @@ class MainWindow(QMainWindow):
                 keep_positive=keep_positive,
             )
         except Exception as error:
-            self.statusBar().showMessage("Plane cut failed")
+            self._show_status_message("Plane cut failed")
             QMessageBox.critical(self, "Could not apply plane cut", str(error))
             return False
         self.cut_panel.set_active(False)
@@ -517,7 +809,7 @@ class MainWindow(QMainWindow):
 
         self.vtk_view.cancel_plane_cut()
         self.cut_panel.set_active(False)
-        self.statusBar().showMessage("Plane cut canceled")
+        self._show_status_message("Plane cut canceled")
 
     def undo_plane_cut(self) -> bool:
         """Restore the surface from immediately before the last cut."""
@@ -525,7 +817,7 @@ class MainWindow(QMainWindow):
         try:
             self.session.undo_plane_cut()
         except Exception as error:
-            self.statusBar().showMessage("Could not undo plane cut")
+            self._show_status_message("Could not undo plane cut")
             QMessageBox.critical(self, "Could not undo plane cut", str(error))
             return False
         self.cut_panel.set_active(False)
@@ -537,7 +829,7 @@ class MainWindow(QMainWindow):
         try:
             self.session.cap_detected_openings()
         except Exception as error:
-            self.statusBar().showMessage("Cap creation failed")
+            self._show_status_message("Cap creation failed")
             QMessageBox.critical(self, "Could not create caps", str(error))
             return False
         return True
@@ -548,7 +840,7 @@ class MainWindow(QMainWindow):
         try:
             self.session.update_boundary(boundary_id, name, kind)
         except Exception as error:
-            self.statusBar().showMessage("Boundary update failed")
+            self._show_status_message("Boundary update failed")
             QMessageBox.critical(self, "Could not update boundary", str(error))
             return False
         return True
@@ -570,7 +862,7 @@ class MainWindow(QMainWindow):
         try:
             self.session.remesh_surface(target_size)
         except Exception as error:
-            self.statusBar().showMessage("Surface remeshing failed")
+            self._show_status_message("Surface remeshing failed")
             self.remesh_panel.set_error("Surface remeshing failed")
             QMessageBox.critical(self, "Could not remesh surface", str(error))
             return False
@@ -585,7 +877,7 @@ class MainWindow(QMainWindow):
         try:
             self.session.undo_surface_remesh()
         except Exception as error:
-            self.statusBar().showMessage("Could not undo surface remesh")
+            self._show_status_message("Could not undo surface remesh")
             QMessageBox.critical(self, "Could not undo remesh", str(error))
             return False
         return True
@@ -613,7 +905,7 @@ class MainWindow(QMainWindow):
         try:
             self.session.generate_volume_mesh(output, target_size)
         except Exception as error:
-            self.statusBar().showMessage("Volume mesh generation failed")
+            self._show_status_message("Volume mesh generation failed")
             self.meshing_panel.set_error("Volume mesh generation failed")
             QMessageBox.critical(self, "Could not generate volume mesh", str(error))
             return False

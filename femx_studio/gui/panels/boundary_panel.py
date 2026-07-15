@@ -78,6 +78,22 @@ class BoundaryPanel(QWidget):
     def selected_boundary_id(self) -> int | None:
         return self._selected_boundary_id
 
+    def select_boundary(self, boundary_id: int | None) -> None:
+        """Select a boundary from another project view."""
+
+        if boundary_id is None:
+            self.table.clearSelection()
+            return
+        for row in range(self.table.rowCount()):
+            item = self.table.item(row, 0)
+            if (
+                item is not None
+                and item.data(Qt.ItemDataRole.UserRole) == boundary_id
+            ):
+                self.table.selectRow(row)
+                return
+        raise ValueError(f"unknown boundary ID: {boundary_id}")
+
     def set_surface(self, surface: SurfaceModel) -> None:
         previous_selection = self._selected_boundary_id
         self._surface = surface
