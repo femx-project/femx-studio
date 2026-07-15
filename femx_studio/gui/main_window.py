@@ -222,7 +222,8 @@ class MainWindow(QMainWindow):
         self._build_actions()
         self._connect_session()
         self._show_status_message("Ready")
-        self.statusBar().setSizeGripEnabled(True)
+        self.statusBar().setSizeGripEnabled(False)
+        self.statusBar().setVisible(False)
         self.window_frame_controller = FramelessWindowController(self)
 
     def _build_window_chrome(self) -> None:

@@ -97,6 +97,7 @@ def test_main_window_uses_black_client_title_bar(qtbot) -> None:
     assert window.window_title_bar.objectName() == "windowTitleBar"
     assert window.window_title_bar.title_label.text() == window.windowTitle()
     assert window.window_title_bar.close_button.objectName() == "windowCloseButton"
+    assert window.statusBar().isHidden()
     assert [action.text() for action in window.app_menu_bar.actions()] == [
         "File",
         "Edit",
