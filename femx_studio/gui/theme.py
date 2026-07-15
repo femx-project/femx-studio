@@ -50,6 +50,7 @@ QWidget#validationPanel,
 QWidget#cutPanel,
 QWidget#openingsPanel,
 QWidget#boundaryPanel,
+QWidget#remeshPanel,
 QWidget#meshingPanel {
     background-color: #22262b;
     border: 1px solid #3b4149;
@@ -70,6 +71,7 @@ QLabel#panelTitle {
 QLabel#validationStatus,
 QLabel#cutStatus,
 QLabel#openingsStatus,
+QLabel#remeshStatus,
 QLabel#meshingStatus {
     color: #b7bdc7;
 }

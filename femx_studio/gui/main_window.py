@@ -18,6 +18,7 @@ from PySide6.QtGui import (
     QPolygonF,
 )
 from PySide6.QtWidgets import (
+    QApplication,
     QDialog,
     QFileDialog,
     QMainWindow,
@@ -37,6 +38,7 @@ from femx_studio.gui.panels import (
     ImportPanel,
     MeshingPanel,
     OpeningsPanel,
+    RemeshPanel,
     ValidationPanel,
 )
 from femx_studio.gui.session import StudioSession
@@ -110,6 +112,7 @@ class MainWindow(QMainWindow):
         self.cut_panel = CutPanel()
         self.openings_panel = OpeningsPanel()
         self.boundary_panel = BoundaryPanel()
+        self.remesh_panel = RemeshPanel()
         self.meshing_panel = MeshingPanel()
         self.vtk_view = VtkSurfaceView()
         for panel in (
@@ -118,6 +121,7 @@ class MainWindow(QMainWindow):
             self.cut_panel,
             self.openings_panel,
             self.boundary_panel,
+            self.remesh_panel,
             self.meshing_panel,
         ):
             panel.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
@@ -173,6 +177,7 @@ class MainWindow(QMainWindow):
         tools_layout.addWidget(self.cut_panel)
         tools_layout.addWidget(self.openings_panel)
         tools_layout.addWidget(self.boundary_panel)
+        tools_layout.addWidget(self.remesh_panel)
         tools_layout.addWidget(self.meshing_panel)
         tools_layout.addStretch(1)
 
@@ -232,6 +237,8 @@ class MainWindow(QMainWindow):
         self.cut_panel.apply_requested.connect(self.apply_plane_cut)
         self.cut_panel.cancel_requested.connect(self.cancel_plane_cut)
         self.cut_panel.undo_requested.connect(self.undo_plane_cut)
+        self.remesh_panel.remesh_requested.connect(self.remesh_surface)
+        self.remesh_panel.undo_requested.connect(self.undo_surface_remesh)
         self.meshing_panel.browse_requested.connect(self._choose_mesh_output)
         self.meshing_panel.generate_requested.connect(self.generate_volume_mesh)
 
@@ -243,6 +250,7 @@ class MainWindow(QMainWindow):
         self.session.surface_changed.connect(self.openings_panel.set_surface_available)
         self.session.surface_changed.connect(self.cut_panel.set_surface_available)
         self.session.surface_changed.connect(self.boundary_panel.set_surface)
+        self.session.surface_changed.connect(self.remesh_panel.set_surface)
         self.session.surface_changed.connect(self.meshing_panel.set_surface)
         self.session.summary_changed.connect(self.import_panel.set_summary)
         self.session.validation_changed.connect(self.validation_panel.set_report)
@@ -254,6 +262,10 @@ class MainWindow(QMainWindow):
         self.session.cut_undo_available_changed.connect(
             self.cut_panel.set_undo_available
         )
+        self.session.remesh_undo_available_changed.connect(
+            self.remesh_panel.set_undo_available
+        )
+        self.session.surface_remeshed.connect(self.remesh_panel.set_result)
         self.session.mesh_generated.connect(self.meshing_panel.set_generated_summary)
         self.boundary_panel.selection_changed.connect(
             self.vtk_view.set_selected_boundary
@@ -417,6 +429,43 @@ class MainWindow(QMainWindow):
         except Exception as error:
             self.statusBar().showMessage("Boundary update failed")
             QMessageBox.critical(self, "Could not update boundary", str(error))
+            return False
+        return True
+
+    def remesh_surface(self, target_size: float | None = None) -> bool:
+        """Remesh the complete surface and report recoverable GUI failures."""
+
+        if self.vtk_view.cut_active:
+            QMessageBox.warning(
+                self,
+                "Could not remesh surface",
+                "Apply or cancel the active plane cut before remeshing.",
+            )
+            return False
+
+        self.remesh_panel.set_busy(True)
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        QApplication.processEvents()
+        try:
+            self.session.remesh_surface(target_size)
+        except Exception as error:
+            self.statusBar().showMessage("Surface remeshing failed")
+            self.remesh_panel.set_error("Surface remeshing failed")
+            QMessageBox.critical(self, "Could not remesh surface", str(error))
+            return False
+        finally:
+            QApplication.restoreOverrideCursor()
+            self.remesh_panel.set_busy(False)
+        return True
+
+    def undo_surface_remesh(self) -> bool:
+        """Restore the surface from immediately before its last remesh."""
+
+        try:
+            self.session.undo_surface_remesh()
+        except Exception as error:
+            self.statusBar().showMessage("Could not undo surface remesh")
+            QMessageBox.critical(self, "Could not undo remesh", str(error))
             return False
         return True
 

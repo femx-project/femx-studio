@@ -9,6 +9,7 @@ from femx_studio.processing import (
     cap_openings,
     cut_surface_with_plane,
     detect_openings,
+    remesh_surface,
 )
 from tests.helpers import capped_cylinder_surface
 
@@ -28,10 +29,11 @@ def test_plane_cut_surface_can_be_capped_meshed_and_loaded_by_femx(
         boundary_names=("inlet",),
         source=BoundarySource.CUT,
     )
+    remeshed = remesh_surface(capped.surface, target_size=0.35)
     output_path = tmp_path / "cut-vessel.msh"
 
     generated = generate_mesh(
-        capped.surface,
+        remeshed.surface,
         output_path,
         MeshOptions(target_size=0.4),
     )
@@ -39,6 +41,8 @@ def test_plane_cut_surface_can_be_capped_meshed_and_loaded_by_femx(
 
     assert len(openings) == 1
     assert capped.validation.is_valid_for_meshing
+    assert remeshed.validation.is_valid_for_meshing
+    assert set(remeshed.surface.boundary_ids()) == set(capped.surface.boundary_ids())
     assert set(generated.boundary_element_counts) == {"wall", "inlet", "outlet"}
     assert loaded.num_nodes == generated.num_nodes
     assert loaded.num_elements == generated.num_tetrahedra

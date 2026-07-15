@@ -4,6 +4,12 @@ from .capping import CapGenerationError, CapResult, cap_openings
 from .cutting import PlaneCutResult, SurfaceCutError, cut_surface_with_plane
 from .openings import OpeningDetectionError, OpeningLoop, detect_openings
 from .ply import PlyLoadError, load_ply
+from .remeshing import (
+    SurfaceRemeshError,
+    SurfaceRemeshResult,
+    estimate_surface_target_size,
+    remesh_surface,
+)
 from .stl import StlLoadError, SurfaceSummary, load_stl, summarize_surface
 from .validation import (
     EdgeTopology,
@@ -23,13 +29,17 @@ __all__ = [
     "StlLoadError",
     "SurfaceSummary",
     "SurfaceCutError",
+    "SurfaceRemeshError",
+    "SurfaceRemeshResult",
     "SurfaceValidationReport",
     "build_edge_topology",
     "cap_openings",
     "cut_surface_with_plane",
     "detect_openings",
+    "estimate_surface_target_size",
     "load_ply",
     "load_stl",
+    "remesh_surface",
     "summarize_surface",
     "validate_surface",
 ]

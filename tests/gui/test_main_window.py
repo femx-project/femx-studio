@@ -309,6 +309,37 @@ def test_plane_cut_workflow_applies_caps_and_undoes(qtbot, tmp_path: Path) -> No
     assert not window.cut_panel.undo_button.isEnabled()
 
 
+def test_remesh_panel_updates_complete_surface_and_undoes(
+    qtbot,
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "vessel.stl"
+    _write_stl(path)
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    assert not window.remesh_panel.remesh_button.isEnabled()
+    assert window.load_surface(str(path), "mm")
+    original = window.session.surface
+    original_triangle_count = original.num_triangles
+    assert window.remesh_panel.remesh_button.isEnabled()
+    assert window.remesh_panel.target_size_spin.suffix() == " mm"
+
+    window.remesh_panel.target_size_spin.setValue(0.35)
+    window.remesh_panel.remesh_button.click()
+
+    assert window.session.surface is not original
+    assert window.session.surface.num_triangles > original_triangle_count
+    assert window.remesh_panel.undo_button.isEnabled()
+    assert window.remesh_panel.status_value.text().startswith("Remeshed ")
+    assert window.validation_panel.status_value.text() == "Ready for volume meshing"
+
+    window.remesh_panel.undo_button.click()
+
+    assert window.session.surface is original
+    assert not window.remesh_panel.undo_button.isEnabled()
+
+
 def test_generates_volume_mesh_from_main_window(qtbot, tmp_path: Path) -> None:
     path = tmp_path / "vessel.stl"
     output = tmp_path / "generated.msh"

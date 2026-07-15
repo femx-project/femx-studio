@@ -1,0 +1,71 @@
+"""Whole-surface remeshing tests."""
+
+import numpy as np
+import pytest
+
+from femx_studio.processing import (
+    SurfaceRemeshError,
+    detect_openings,
+    estimate_surface_target_size,
+    remesh_surface,
+)
+from tests.helpers import capped_cylinder_surface, open_cylinder_surface
+
+
+def _unique_edge_lengths(surface) -> np.ndarray:
+    triangles = surface.triangles()
+    edges = np.concatenate(
+        (
+            triangles[:, [0, 1]],
+            triangles[:, [1, 2]],
+            triangles[:, [2, 0]],
+        ),
+        axis=0,
+    )
+    edges = np.unique(np.sort(edges, axis=1), axis=0)
+    points = surface.points()
+    return np.linalg.norm(points[edges[:, 1]] - points[edges[:, 0]], axis=1)
+
+
+def test_remeshes_closed_labeled_surface_to_requested_size() -> None:
+    source = capped_cylinder_surface(resolution=12)
+
+    result = remesh_surface(source, target_size=0.35)
+
+    assert result.target_size == pytest.approx(0.35)
+    assert result.input_num_triangles == source.num_triangles
+    assert result.output_num_triangles > source.num_triangles
+    assert result.validation.is_valid_for_meshing
+    assert result.surface.boundaries == source.boundaries
+    assert set(result.surface.boundary_ids()) == {0, 1, 2}
+    assert np.median(_unique_edge_lengths(result.surface)) == pytest.approx(
+        0.35,
+        rel=0.25,
+    )
+
+
+def test_remeshes_open_surface_without_closing_its_openings() -> None:
+    source = open_cylinder_surface(resolution=12)
+
+    result = remesh_surface(source, target_size=0.4)
+
+    assert len(detect_openings(source)) == 2
+    assert len(detect_openings(result.surface)) == 2
+    assert result.validation.num_boundary_edges > 0
+    assert result.validation.num_non_manifold_edges == 0
+    assert result.validation.num_inconsistently_oriented_edges == 0
+
+
+def test_automatic_target_size_uses_current_surface_edges() -> None:
+    source = capped_cylinder_surface(resolution=12)
+    estimated = estimate_surface_target_size(source)
+
+    result = remesh_surface(source)
+
+    assert result.target_size == pytest.approx(estimated)
+
+
+@pytest.mark.parametrize("target_size", [0.0, -1.0, float("nan")])
+def test_rejects_invalid_target_size(target_size: float) -> None:
+    with pytest.raises(SurfaceRemeshError, match="positive and finite"):
+        remesh_surface(capped_cylinder_surface(resolution=8), target_size)

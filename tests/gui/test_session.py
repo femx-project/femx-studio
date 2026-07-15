@@ -88,6 +88,37 @@ def test_mesh_generation_requires_a_valid_surface(qtbot, tmp_path: Path) -> None
         session.generate_volume_mesh(tmp_path / "vessel.msh")
 
 
+def test_remeshes_surface_and_restores_it_with_undo(qtbot, tmp_path: Path) -> None:
+    session = StudioSession()
+    with pytest.raises(RuntimeError, match="load a surface"):
+        session.remesh_surface(0.35)
+
+    path = tmp_path / "vessel.stl"
+    _write_stl(path)
+    original = session.load_surface(path, "mm")
+    surface_spy = QSignalSpy(session.surface_changed)
+    remeshed_spy = QSignalSpy(session.surface_remeshed)
+    undo_spy = QSignalSpy(session.remesh_undo_available_changed)
+
+    result = session.remesh_surface(0.35)
+
+    assert session.surface is result.surface
+    assert result.surface is not original
+    assert result.output_num_triangles > result.input_num_triangles
+    assert session.validation is result.validation
+    assert session.validation.is_valid_for_meshing
+    assert surface_spy.count() == 1
+    assert remeshed_spy.count() == 1
+    assert undo_spy.at(0) == [True]
+
+    restored = session.undo_surface_remesh()
+
+    assert restored is original
+    assert session.surface is original
+    assert surface_spy.count() == 2
+    assert undo_spy.at(1) == [False]
+
+
 def test_detects_and_caps_openings_as_one_session_transition(
     qtbot,
     tmp_path: Path,

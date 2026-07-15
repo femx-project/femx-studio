@@ -17,6 +17,7 @@ from femx_studio.processing import (
     OpeningLoop,
     PlaneCutResult,
     SurfaceSummary,
+    SurfaceRemeshResult,
     SurfaceValidationReport,
     cap_openings,
     cut_surface_with_plane,
@@ -24,6 +25,7 @@ from femx_studio.processing import (
     load_ply as _load_ply,
     load_stl as _load_stl,
     summarize_surface,
+    remesh_surface as _remesh_surface,
     validate_surface,
 )
 
@@ -46,6 +48,55 @@ def _opening_signature(
     )
 
 
+def _match_remeshed_opening_sources(
+    previous_openings: tuple[OpeningLoop, ...],
+    previous_sources: tuple[BoundarySource, ...],
+    output_openings: tuple[OpeningLoop, ...],
+) -> tuple[BoundarySource, ...]:
+    """Carry opening provenance across changed rim point coordinates."""
+
+    if not output_openings:
+        return ()
+    if len(previous_openings) != len(output_openings):
+        return (BoundarySource.ORIGINAL_OPENING,) * len(output_openings)
+
+    pair_scores: list[tuple[float, int, int]] = []
+    for output_index, output in enumerate(output_openings):
+        output_centroid = tuple(float(value) for value in output.centroid)
+        for previous_index, previous in enumerate(previous_openings):
+            distance = sum(
+                (current - old) ** 2
+                for current, old in zip(
+                    output_centroid,
+                    previous.centroid,
+                    strict=True,
+                )
+            )
+            perimeter_scale = max(output.perimeter, previous.perimeter, 1.0e-15)
+            perimeter_difference = (
+                abs(output.perimeter - previous.perimeter) / perimeter_scale
+            )
+            pair_scores.append(
+                (
+                    distance + perimeter_difference * perimeter_difference,
+                    output_index,
+                    previous_index,
+                )
+            )
+
+    matched: list[BoundarySource | None] = [None] * len(output_openings)
+    used_previous: set[int] = set()
+    for _, output_index, previous_index in sorted(pair_scores):
+        if matched[output_index] is not None or previous_index in used_previous:
+            continue
+        matched[output_index] = previous_sources[previous_index]
+        used_previous.add(previous_index)
+    return tuple(
+        source if source is not None else BoundarySource.ORIGINAL_OPENING
+        for source in matched
+    )
+
+
 class StudioSession(QObject):
     """Own the surface currently displayed by the application.
 
@@ -61,6 +112,8 @@ class StudioSession(QObject):
     openings_changed = Signal(object)
     boundaries_changed = Signal(object)
     cut_undo_available_changed = Signal(bool)
+    remesh_undo_available_changed = Signal(bool)
+    surface_remeshed = Signal(object)
     mesh_generated = Signal(object)
     status_message = Signal(str)
 
@@ -75,6 +128,17 @@ class StudioSession(QObject):
         self._surface_before_cut: SurfaceModel | None = None
         self._openings_before_cut: tuple[OpeningLoop, ...] = ()
         self._opening_sources_before_cut: tuple[BoundarySource, ...] = ()
+        self._surface_before_remesh: SurfaceModel | None = None
+        self._openings_before_remesh: tuple[OpeningLoop, ...] = ()
+        self._opening_sources_before_remesh: tuple[BoundarySource, ...] = ()
+
+    def _clear_remesh_undo(self) -> None:
+        had_undo = self._surface_before_remesh is not None
+        self._surface_before_remesh = None
+        self._openings_before_remesh = ()
+        self._opening_sources_before_remesh = ()
+        if had_undo:
+            self.remesh_undo_available_changed.emit(False)
 
     def load_surface(self, path: str | Path, length_unit: str = "mm") -> SurfaceModel:
         """Import an STL or PLY, validate it, and publish the session state."""
@@ -105,6 +169,9 @@ class StudioSession(QObject):
         self._surface_before_cut = None
         self._openings_before_cut = ()
         self._opening_sources_before_cut = ()
+        self._surface_before_remesh = None
+        self._openings_before_remesh = ()
+        self._opening_sources_before_remesh = ()
 
         self.source_changed.emit(str(source_path))
         self.surface_changed.emit(surface)
@@ -112,6 +179,7 @@ class StudioSession(QObject):
         self.validation_changed.emit(validation)
         self.openings_changed.emit(self.openings)
         self.cut_undo_available_changed.emit(False)
+        self.remesh_undo_available_changed.emit(False)
         self.status_message.emit(
             f"Loaded {source_path.name}: {summary.num_triangles:,} triangles"
         )
@@ -171,6 +239,7 @@ class StudioSession(QObject):
             )
             for opening in self.openings
         )
+        self._clear_remesh_undo()
 
         self.surface_changed.emit(result.surface)
         self.summary_changed.emit(summary)
@@ -211,6 +280,7 @@ class StudioSession(QObject):
         self._surface_before_cut = None
         self._openings_before_cut = ()
         self._opening_sources_before_cut = ()
+        self._clear_remesh_undo()
 
         self.surface_changed.emit(surface)
         self.summary_changed.emit(summary)
@@ -269,6 +339,7 @@ class StudioSession(QObject):
         self.validation = result.validation
         self.openings = ()
         self._opening_sources = ()
+        self._clear_remesh_undo()
 
         self.surface_changed.emit(result.surface)
         self.summary_changed.emit(summary)
@@ -278,6 +349,96 @@ class StudioSession(QObject):
             f"Created {len(result.created_boundary_ids)} cap boundary(ies)"
         )
         return result
+
+    def remesh_surface(
+        self,
+        target_size: float | None = None,
+    ) -> SurfaceRemeshResult:
+        """Remesh the complete current surface and preserve boundary metadata."""
+
+        if self.surface is None:
+            raise RuntimeError("load a surface before remeshing")
+
+        previous_surface = self.surface
+        previous_session_openings = self.openings
+        previous_session_sources = self._opening_sources
+        known_sources = {
+            _opening_signature(previous_surface, opening): source
+            for opening, source in zip(
+                previous_session_openings,
+                previous_session_sources,
+                strict=True,
+            )
+        }
+        previous_openings = detect_openings(previous_surface)
+        previous_sources = tuple(
+            known_sources.get(
+                _opening_signature(previous_surface, opening),
+                BoundarySource.ORIGINAL_OPENING,
+            )
+            for opening in previous_openings
+        )
+
+        self.status_message.emit("Remeshing the complete surface…")
+        result = _remesh_surface(previous_surface, target_size)
+        summary = summarize_surface(result.surface)
+        output_openings = detect_openings(result.surface)
+        output_sources = _match_remeshed_opening_sources(
+            previous_openings,
+            previous_sources,
+            output_openings,
+        )
+
+        self._surface_before_remesh = previous_surface
+        self._openings_before_remesh = previous_session_openings
+        self._opening_sources_before_remesh = previous_session_sources
+        self.surface = result.surface
+        self.summary = summary
+        self.validation = result.validation
+        self.openings = output_openings
+        self._opening_sources = output_sources
+
+        self.surface_changed.emit(result.surface)
+        self.summary_changed.emit(summary)
+        self.validation_changed.emit(result.validation)
+        self.openings_changed.emit(output_openings)
+        self.remesh_undo_available_changed.emit(True)
+        self.surface_remeshed.emit(result)
+        self.status_message.emit(
+            f"Remeshed surface: {result.input_num_triangles:,} → "
+            f"{result.output_num_triangles:,} triangles at "
+            f"target size {result.target_size:.6g} {result.surface.length_unit}"
+        )
+        return result
+
+    def undo_surface_remesh(self) -> SurfaceModel:
+        """Restore the surface that existed immediately before remeshing."""
+
+        if self._surface_before_remesh is None:
+            raise RuntimeError("no surface remesh is available to undo")
+
+        surface = self._surface_before_remesh
+        openings = self._openings_before_remesh
+        opening_sources = self._opening_sources_before_remesh
+        summary = summarize_surface(surface)
+        validation = validate_surface(surface)
+
+        self.surface = surface
+        self.summary = summary
+        self.validation = validation
+        self.openings = openings
+        self._opening_sources = opening_sources
+        self._surface_before_remesh = None
+        self._openings_before_remesh = ()
+        self._opening_sources_before_remesh = ()
+
+        self.surface_changed.emit(surface)
+        self.summary_changed.emit(summary)
+        self.validation_changed.emit(validation)
+        self.openings_changed.emit(openings)
+        self.remesh_undo_available_changed.emit(False)
+        self.status_message.emit("Undid the last surface remesh")
+        return surface
 
     def update_boundary(
         self,
