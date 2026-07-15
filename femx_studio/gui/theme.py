@@ -46,8 +46,8 @@ QWidget#workspace {
 }
 
 QWidget#workspaceBar {
-    min-height: 32px;
-    max-height: 32px;
+    min-height: 27px;
+    max-height: 27px;
     background-color: #111419;
     border-bottom: 1px solid #303641;
 }
@@ -64,14 +64,14 @@ QTabBar#workspaceTabs {
 }
 
 QTabBar#workspaceTabs::tab {
-    min-width: 78px;
-    min-height: 22px;
-    padding: 1px 11px;
-    margin: 3px 3px 2px 0;
+    min-width: 70px;
+    min-height: 18px;
+    padding: 0 11px;
+    margin: 2px 4px 2px 0;
     background-color: transparent;
     color: #9da6b2;
     border: 1px solid transparent;
-    border-radius: 5px;
+    border-radius: 3px;
     font-weight: 600;
 }
 
@@ -82,9 +82,9 @@ QTabBar#workspaceTabs::tab:hover {
 }
 
 QTabBar#workspaceTabs::tab:selected {
-    background-color: #c9cdd2;
+    background-color: #c4c8cd;
     color: #171a1e;
-    border-color: #e1e4e8;
+    border-color: #e3e6e9;
 }
 
 QWidget#projectPane {
