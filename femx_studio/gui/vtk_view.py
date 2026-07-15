@@ -86,6 +86,7 @@ class VtkSurfaceView(QWidget):
         self.actor.GetProperty().SetEdgeColor(0.05, 0.08, 0.13)
         self.actor.GetProperty().SetLineWidth(1.0)
         self.actor.GetProperty().EdgeVisibilityOff()
+        self.actor.ForceOpaqueOn()
         self.actor.SetVisibility(False)
         self.renderer.AddActor(self.actor)
 
@@ -114,6 +115,8 @@ class VtkSurfaceView(QWidget):
         self.selection_actor.GetProperty().SetLineWidth(1.5)
         self.selection_actor.GetProperty().RenderLinesAsTubesOn()
         self.selection_actor.GetProperty().LightingOff()
+        self.selection_actor.GetProperty().SetOpacity(1.0)
+        self.selection_actor.ForceOpaqueOn()
         self.selection_actor.SetVisibility(False)
         self.renderer.AddActor(self.selection_actor)
 
@@ -291,13 +294,15 @@ class VtkSurfaceView(QWidget):
             self.surface is None
             or boundary_id is None
             or boundary_id not in self.surface.boundaries
-            or self.surface.boundaries[boundary_id].kind is BoundaryType.WALL
         ):
             self.selection_poly_data = None
             self.selection_actor.SetVisibility(False)
             self._render_if_visible()
             return
 
+        is_wall = self.surface.boundaries[boundary_id].kind is BoundaryType.WALL
+        self.selection_actor.GetProperty().SetLineWidth(1.0 if is_wall else 1.5)
+        self.selection_actor.GetProperty().SetRenderLinesAsTubes(not is_wall)
         selected_triangles = self.surface.triangles()[
             self.surface.boundary_ids() == boundary_id
         ]

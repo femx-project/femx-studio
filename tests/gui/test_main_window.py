@@ -228,11 +228,17 @@ def test_vtk_view_maps_boundary_metadata_to_cell_colors(qtbot) -> None:
 
     view.set_selected_boundary(1)
     assert view.selection_actor.GetVisibility()
+    assert view.selection_actor.GetProperty().GetLineWidth() == pytest.approx(1.5)
+    assert view.selection_actor.GetProperty().GetRenderLinesAsTubes()
     view.set_selected_boundary(0)
     assert view.selected_boundary_id == 0
-    assert view.selection_poly_data is None
-    assert not view.selection_actor.GetVisibility()
+    assert view.selection_poly_data is not None
+    assert view.selection_actor.GetVisibility()
+    assert view.selection_actor.GetProperty().GetLineWidth() == pytest.approx(1.0)
+    assert not view.selection_actor.GetProperty().GetRenderLinesAsTubes()
     assert view.actor.GetProperty().GetOpacity() == pytest.approx(1.0)
+    assert view.actor.GetForceOpaque()
+    assert view.selection_actor.GetForceOpaque()
 
     view.vtk_widget.HideCursor()
     assert view.vtk_widget.cursor().shape() is Qt.CursorShape.ArrowCursor
