@@ -279,15 +279,29 @@ def _cap_target_size(
     opening_point_mask = np.zeros(surface.num_points, dtype=bool)
     opening_point_mask[np.asarray(opening.point_ids, dtype=np.int64)] = True
     surface_triangles = surface.triangles()
-    adjacent_triangles = surface_triangles[
-        np.any(opening_point_mask[surface_triangles], axis=1)
-    ]
-    corners = points[adjacent_triangles]
+    adjacent_mask = np.any(opening_point_mask[surface_triangles], axis=1)
+    adjacent_triangles = surface_triangles[adjacent_mask]
+
+    # A plane cut can leave a narrow row of clipped wall triangles directly at
+    # the rim. Their small areas do not represent the original surface mesh
+    # size. Prefer the first topological ring beyond them; for an existing
+    # opening with no further ring, fall back to the adjacent triangles.
+    adjacent_point_mask = np.zeros(surface.num_points, dtype=bool)
+    adjacent_point_mask[np.unique(adjacent_triangles)] = True
+    nearby_mask = ~adjacent_mask & np.any(
+        adjacent_point_mask[surface_triangles],
+        axis=1,
+    )
+    reference_triangles = surface_triangles[nearby_mask]
+    if not len(reference_triangles):
+        reference_triangles = adjacent_triangles
+
+    corners = points[reference_triangles]
     double_areas = np.linalg.norm(
         np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]),
         axis=1,
     )
-    # Convert each adjacent wall-triangle area to the edge length of an
+    # Convert each nearby wall-triangle area to the edge length of an
     # equilateral triangle with the same area, then use a robust local median.
     equivalent_edge_lengths = np.sqrt(2.0 * double_areas / np.sqrt(3.0))
     target_size = float(np.median(equivalent_edge_lengths))
@@ -317,6 +331,7 @@ def _remesh_opening(
         gmsh.option.setNumber("Mesh.ElementOrder", 1)
         gmsh.option.setNumber("Mesh.MeshSizeMin", mesh_size)
         gmsh.option.setNumber("Mesh.MeshSizeMax", mesh_size)
+        gmsh.option.setNumber("Mesh.MeshSizeExtendFromBoundary", 0)
         gmsh.model.add("femx-studio-cap")
 
         point_entities = [

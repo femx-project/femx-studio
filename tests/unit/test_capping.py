@@ -10,7 +10,7 @@ from femx_studio.processing import (
     cap_openings,
     detect_openings,
 )
-from femx_studio.processing.capping import _triangulate_loop
+from femx_studio.processing.capping import _cap_target_size, _triangulate_loop
 from tests.helpers import (
     capped_cylinder_surface,
     cylinder_surface,
@@ -75,6 +75,71 @@ def test_cap_target_size_controls_interior_mesh_density() -> None:
     assert fine.surface.num_triangles > coarse.surface.num_triangles
     assert coarse.validation.is_valid_for_meshing
     assert fine.validation.is_valid_for_meshing
+
+    first_cap_id = fine.created_boundary_ids[0]
+    first_cap_triangles = fine.surface.triangles()[
+        fine.surface.boundary_ids() == first_cap_id
+    ]
+    interior_triangles = first_cap_triangles[
+        np.all(first_cap_triangles >= original.num_points, axis=1)
+    ]
+    corners = fine.surface.points()[interior_triangles]
+    interior_edge_lengths = np.concatenate(
+        (
+            np.linalg.norm(corners[:, 1] - corners[:, 0], axis=1),
+            np.linalg.norm(corners[:, 2] - corners[:, 1], axis=1),
+            np.linalg.norm(corners[:, 0] - corners[:, 2], axis=1),
+        )
+    )
+    assert np.median(interior_edge_lengths) == pytest.approx(0.25, rel=0.15)
+
+
+def test_automatic_target_size_uses_wall_ring_beyond_cut_slivers() -> None:
+    resolution = 12
+    points: list[tuple[float, float, float]] = []
+    for z_coordinate in (0.0, 0.02, 1.02):
+        for index in range(resolution):
+            angle = 2.0 * np.pi * index / resolution
+            points.append((np.cos(angle), np.sin(angle), z_coordinate))
+
+    triangles: list[tuple[int, int, int]] = []
+    for ring in range(2):
+        first_ring = ring * resolution
+        second_ring = (ring + 1) * resolution
+        for index in range(resolution):
+            following = (index + 1) % resolution
+            triangles.extend(
+                (
+                    (
+                        first_ring + index,
+                        first_ring + following,
+                        second_ring + index,
+                    ),
+                    (
+                        first_ring + following,
+                        second_ring + following,
+                        second_ring + index,
+                    ),
+                )
+            )
+
+    surface = surface_from_triangles(points, triangles)
+    opening = min(detect_openings(surface), key=lambda item: item.centroid[2])
+    first_ring_triangles = np.asarray(triangles[: 2 * resolution])
+    second_ring_triangles = np.asarray(triangles[2 * resolution :])
+
+    def median_equivalent_edge(triangle_ids: np.ndarray) -> float:
+        corners = surface.points()[triangle_ids]
+        double_areas = np.linalg.norm(
+            np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]),
+            axis=1,
+        )
+        return float(np.median(np.sqrt(2.0 * double_areas / np.sqrt(3.0))))
+
+    target_size = _cap_target_size(surface, opening, None)
+
+    assert target_size == pytest.approx(median_equivalent_edge(second_ring_triangles))
+    assert target_size > 5.0 * median_equivalent_edge(first_ring_triangles)
 
 
 @pytest.mark.parametrize("target_size", (0.0, -1.0, float("nan")))
