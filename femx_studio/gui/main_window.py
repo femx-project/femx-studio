@@ -167,7 +167,7 @@ def _configure_file_dialog(dialog: QFileDialog) -> None:
 
     dialog.setOption(QFileDialog.Option.DontUseNativeDialog, True)
     for button in dialog.findChildren(QToolButton):
-        button.setIconSize(QSize(14, 14))
+        button.setIconSize(QSize(12, 12))
     icons = {
         "backButton": _navigation_icon("back"),
         "forwardButton": _navigation_icon("forward"),
@@ -775,7 +775,7 @@ class MainWindow(QMainWindow):
     def _choose_surface(self) -> None:
         dialog = QFileDialog(
             self,
-            "Open vessel surface",
+            "Open surface",
             "",
             "Surface files (*.stl *.ply);;STL files (*.stl);;"
             "PLY files (*.ply);;All files (*)",

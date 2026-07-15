@@ -560,12 +560,14 @@ QFileDialog {
 }
 
 QFileDialog QToolButton {
-    min-width: 27px;
-    min-height: 27px;
-    padding: 2px;
+    min-width: 20px;
+    max-width: 20px;
+    min-height: 20px;
+    max-height: 20px;
+    padding: 0;
     background-color: #282d35;
     border: 1px solid #424a56;
-    border-radius: 4px;
+    border-radius: 3px;
 }
 
 QFileDialog QToolButton:hover {
