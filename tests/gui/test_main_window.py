@@ -147,6 +147,13 @@ def test_main_window_uses_black_client_title_bar(qtbot) -> None:
         for index in range(window.workspace_tabs.count())
     ] == ["Model", "Mesh"]
     assert window.workspace_tabs.currentIndex() == 0
+    assert window.workspace_tabs.geometry().bottom() == (
+        window.workspace_bar.rect().bottom()
+    )
+    assert all(
+        window.workspace_tabs.tabRect(index).width() <= 76
+        for index in range(window.workspace_tabs.count())
+    )
     assert window.project_tree.topLevelItemCount() == 1
     assert window.project_tree.topLevelItem(0) is window.project_root_item
     assert window.project_root_item.text(0) == "Untitled"

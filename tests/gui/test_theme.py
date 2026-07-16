@@ -49,13 +49,14 @@ def test_dark_theme_sets_fusion_palette_and_widget_styles(qapp) -> None:
 
 
 @pytest.mark.parametrize(
-    ("theme", "window", "text", "highlight", "style_sheet"),
+    ("theme", "window", "text", "highlight", "tab_accent", "style_sheet"),
     (
         (
             StudioTheme.DARK,
             "#070707",
             "#ffffff",
             "#202020",
+            "#ff9f43",
             DARK_STYLE_SHEET,
         ),
         (
@@ -63,6 +64,7 @@ def test_dark_theme_sets_fusion_palette_and_widget_styles(qapp) -> None:
             "#e6e8ea",
             "#121416",
             "#d4d6d8",
+            "#ff9f43",
             LIGHT_STYLE_SHEET,
         ),
     ),
@@ -72,6 +74,7 @@ def test_named_themes_apply_coordinated_palettes(qapp,
                                                   window: str,
                                                   text: str,
                                                   highlight: str,
+                                                  tab_accent: str,
                                                   style_sheet: str
     ) -> None:
     previous_palette = qapp.palette()
@@ -85,6 +88,8 @@ def test_named_themes_apply_coordinated_palettes(qapp,
         assert qapp.styleSheet() == style_sheet
         assert "QTreeWidget#projectTree::item:selected" in style_sheet
         assert "QTabBar#workspaceTabs::tab:selected" in style_sheet
+        assert f"border-bottom: 1px solid {tab_accent}" in style_sheet
+        assert "QTreeWidget#projectTree::branch:selected" not in style_sheet
     finally:
         qapp.setPalette(previous_palette)
         qapp.setStyleSheet(previous_style_sheet)
@@ -102,4 +107,4 @@ def test_viewer_uses_one_fluorescent_highlight_across_themes(
     colors = viewer_colors_for(theme)
 
     assert colors.openings == colors.selection == colors.cut_plane
-    assert colors.openings == pytest.approx((199 / 255, 1.0, 61 / 255))
+    assert colors.openings == pytest.approx((57 / 255, 1.0, 136 / 255))

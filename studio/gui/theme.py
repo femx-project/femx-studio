@@ -69,27 +69,27 @@ QTabBar#workspaceTabs {
 }
 
 QTabBar#workspaceTabs::tab {
-    min-width: 66px;
+    min-width: 54px;
     min-height: 17px;
-    padding: 0 10px;
-    margin: 2px 4px 2px 0;
+    padding: 0 7px;
+    margin: 2px 4px 0 0;
     background-color: transparent;
     color: #a7ada6;
-    border: 1px solid transparent;
-    border-radius: 3px;
+    border: 0;
+    border-bottom: 1px solid transparent;
     font-weight: 600;
 }
 
 QTabBar#workspaceTabs::tab:hover {
-    background-color: #292e34;
+    background-color: transparent;
     color: #f0ede4;
-    border-color: #3b424b;
+    border-bottom-color: #3b424b;
 }
 
 QTabBar#workspaceTabs::tab:selected {
-    background-color: #d6b36d;
-    color: #171a1e;
-    border-color: #e4c27d;
+    background-color: transparent;
+    color: #f0ede4;
+    border-bottom-color: #ff9f43;
 }
 
 QWidget#projectPane {
@@ -154,10 +154,6 @@ QTreeWidget#projectTree::item:selected {
     background-color: #294766;
     color: #f7f4eb;
     border-color: #506f8d;
-}
-
-QTreeWidget#projectTree::branch:selected {
-    background-color: #294766;
 }
 
 QWidget#activityPanel {
@@ -759,7 +755,8 @@ def _rgb(color: str) -> tuple[float, float, float]:
     return value.redF(), value.greenF(), value.blueF()
 
 
-_VIEWER_FLUORESCENT_ACCENT = _rgb("#c7ff3d")
+_WORKSPACE_TAB_ACCENT = "#ff9f43"
+_VIEWER_FLUORESCENT_ACCENT = _rgb("#39ff88")
 
 
 _THEME_SPECS = {
@@ -930,9 +927,9 @@ def style_sheet_for(theme: StudioTheme | str) -> str:
     return style_sheet + "\n\n" + f"""
 
 QTabBar#workspaceTabs::tab:selected {{
-    background-color: {spec.selection_overlay};
+    background-color: transparent;
     color: {spec.active_text};
-    border-color: {spec.selection_border};
+    border-bottom: 1px solid {_WORKSPACE_TAB_ACCENT};
 }}
 
 QTreeWidget#projectTree::item:selected,
@@ -942,10 +939,6 @@ QToolButton:checked {{
     background-color: {spec.selection_overlay};
     color: {spec.selection_text};
     border-color: {spec.selection_border};
-}}
-
-QTreeWidget#projectTree::branch:selected {{
-    background-color: {spec.selection_overlay};
 }}
 
 QPushButton#capAllOpeningsButton,

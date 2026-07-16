@@ -360,7 +360,11 @@ class MainWindow(QMainWindow):
         self.workspace_tabs.addTab("Model")
         self.workspace_tabs.addTab("Mesh")
         workspace_layout.addWidget(workspace_label)
-        workspace_layout.addWidget(self.workspace_tabs)
+        workspace_layout.addWidget(
+            self.workspace_tabs,
+            0,
+            Qt.AlignmentFlag.AlignBottom,
+        )
         workspace_layout.addStretch(1)
 
         self.project_pane = QWidget()
