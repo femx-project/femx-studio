@@ -28,6 +28,9 @@ test = [
 [tool.setuptools.packages.find]
 include = ["studio*"]
 
+[tool.setuptools.package-data]
+studio = ["assets/icons/*.svg"]
+
 [tool.pytest.ini_options]
 addopts = "--import-mode=importlib"
 testpaths = ["tests"]

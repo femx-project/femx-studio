@@ -246,6 +246,8 @@ def test_main_window_uses_black_client_title_bar(qtbot) -> None:
     assert window.properties_stack.currentIndex() == 0
     assert window.properties_page_title.text() == ""
     assert window.properties_stack.isHidden()
+    assert window.properties_empty_state.isVisible()
+    assert "Select an item" in window.properties_empty_state.text()
     assert window.properties_stack.widget(0).widget().isAncestorOf(
         window.import_panel
     )
@@ -276,6 +278,7 @@ def test_main_window_uses_black_client_title_bar(qtbot) -> None:
     assert geometry_sections[0].body.isHidden()
     window.project_tree.setCurrentItem(window.boundaries_item)
     assert window.properties_stack.isVisible()
+    assert window.properties_empty_state.isHidden()
     assert window.properties_stack.currentIndex() == 2
     assert window.properties_page_title.text() == "Boundaries"
     assert window.properties_stack.widget(2).widget().isAncestorOf(

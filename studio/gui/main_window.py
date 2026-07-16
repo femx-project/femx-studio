@@ -101,7 +101,7 @@ def _project_icon(kind: str) -> QIcon:
     }
     if kind not in filenames:
         raise ValueError(f"unknown project icon kind: {kind}")
-    icon_path = Path(__file__).resolve().parents[2] / "icons" / filenames[kind]
+    icon_path = Path(__file__).resolve().parents[1] / "assets" / "icons" / filenames[kind]
     return QIcon(str(icon_path))
 
 
@@ -410,9 +410,17 @@ class MainWindow(QMainWindow):
         heading_layout.addWidget(heading_label)
         heading_layout.addWidget(self.properties_page_title)
 
+        self.properties_empty_state = QLabel(
+            "Select an item in the project tree\n"
+            "to edit its properties."
+        )
+        self.properties_empty_state.setObjectName("propertiesEmptyState")
+        self.properties_empty_state.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
         self.properties_stack = QStackedWidget()
         self.properties_stack.setObjectName("propertiesStack")
         properties_layout.addWidget(properties_heading)
+        properties_layout.addWidget(self.properties_empty_state, 1)
         properties_layout.addWidget(self.properties_stack, 1)
 
         page_definitions = (
@@ -624,6 +632,7 @@ class MainWindow(QMainWindow):
 
         if current is None:
             self.properties_page_title.clear()
+            self.properties_empty_state.setVisible(True)
             self.properties_stack.setVisible(False)
             if self.boundary_panel.selected_boundary_id is not None:
                 self.boundary_panel.select_boundary(None)
@@ -632,6 +641,7 @@ class MainWindow(QMainWindow):
         if not isinstance(page_index, int):
             return
         self.properties_stack.setCurrentIndex(page_index)
+        self.properties_empty_state.setVisible(False)
         self.properties_stack.setVisible(True)
         self.properties_page_title.setText(current.text(0))
         workspace_index = current.data(0, _WORKSPACE_ROLE)

@@ -127,6 +127,13 @@ QLabel#propertiesPageTitle {
     font-weight: 600;
 }
 
+QLabel#propertiesEmptyState {
+    color: #7f8994;
+    font-size: 11px;
+    line-height: 1.45;
+    padding: 24px;
+}
+
 QTreeWidget#projectTree {
     background-color: transparent;
     color: #c9cbc4;
