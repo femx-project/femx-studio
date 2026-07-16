@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from vtk import vtkCellArray, vtkPLYWriter, vtkPoints, vtkPolyData
 
-from femx_studio.processing import PlyLoadError, load_ply, summarize_surface
+from studio.processing import PlyLoadError, load_ply, summarize_surface
 from tests.helpers import capped_cylinder_surface
 
 

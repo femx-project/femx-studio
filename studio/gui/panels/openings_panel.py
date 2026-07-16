@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from femx_studio.processing import OpeningLoop
+from studio.processing import OpeningLoop
 
 
 class OpeningsPanel(QWidget):

@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from femx_studio.model import SurfaceModel
+from studio.model import SurfaceModel
 
 from .validation import build_edge_topology
 

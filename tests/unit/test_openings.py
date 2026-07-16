@@ -5,7 +5,7 @@ import math
 import numpy as np
 import pytest
 
-from femx_studio.processing import OpeningDetectionError, detect_openings
+from studio.processing import OpeningDetectionError, detect_openings
 from tests.helpers import (
     capped_cylinder_surface,
     cylinder_surface,

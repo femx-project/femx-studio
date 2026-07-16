@@ -6,7 +6,7 @@ Python GUI for femx preprocessing and analysis workflows.
 
 ```bash
 conda activate my-env
-python -m femx_studio
+python -m studio
 ```
 
 The editable install also provides the `femx-studio` command.

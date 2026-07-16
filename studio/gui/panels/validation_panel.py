@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from PySide6.QtWidgets import QFormLayout, QLabel, QVBoxLayout, QWidget
 
-from femx_studio.processing import SurfaceValidationReport
+from studio.processing import SurfaceValidationReport
 
 
 class ValidationPanel(QWidget):

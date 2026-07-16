@@ -16,9 +16,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from femx_studio.meshing import GmshMeshSummary
-from femx_studio.model import SurfaceModel
-from femx_studio.processing import SurfaceValidationReport
+from studio.meshing import GmshMeshSummary
+from studio.model import SurfaceModel
+from studio.processing import SurfaceValidationReport
 
 
 class MeshingPanel(QWidget):

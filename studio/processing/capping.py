@@ -13,7 +13,7 @@ from vtk.util.numpy_support import (
     numpy_to_vtkIdTypeArray,
 )
 
-from femx_studio.model import Boundary, BoundarySource, BoundaryType, SurfaceModel
+from studio.model import Boundary, BoundarySource, BoundaryType, SurfaceModel
 
 from .openings import OpeningLoop, detect_openings
 from .validation import SurfaceValidationReport, build_edge_topology, validate_surface
@@ -42,8 +42,8 @@ class _CapMesh:
 
 
 _CAP_COLORS = (
-    (0.66, 0.42, 0.50),
-    (0.36, 0.54, 0.70),
+    (0.90, 0.55, 0.55),
+    (0.50, 0.68, 0.91),
     (0.40, 0.61, 0.55),
     (0.66, 0.55, 0.38),
     (0.55, 0.44, 0.67),
@@ -309,6 +309,137 @@ def _cap_target_size(surface: SurfaceModel,
     return target_size
 
 
+def _repair_degenerate_cap_triangles(surface: SurfaceModel,
+                                     opening: OpeningLoop,
+                                     interior_points: np.ndarray,
+                                     triangles: np.ndarray,
+                                     first_interior_point_id: int
+    ) -> np.ndarray:
+    """Flip local diagonals when Gmsh leaves a nearly collinear rim ear."""
+
+    surface_points = surface.points()
+    scale = max(float(np.ptp(surface_points, axis=0).max()), 1.0)
+    minimum_double_area = (
+        2.0 * scale * scale * np.finfo(float).eps * 100.0
+    )
+    coordinates = np.empty(
+        (first_interior_point_id + len(interior_points), 3),
+        dtype=float,
+    )
+    coordinates[: surface.num_points] = surface_points
+    coordinates[first_interior_point_id:] = interior_points
+    repaired = triangles.copy()
+    normal = np.asarray(opening.plane_normal, dtype=float)
+
+    def signed_double_areas(candidate: np.ndarray) -> np.ndarray:
+        corners = coordinates[candidate]
+        return np.asarray(
+            np.cross(
+                corners[:, 1] - corners[:, 0],
+                corners[:, 2] - corners[:, 0],
+            )
+            @ normal,
+            dtype=float,
+        )
+
+    while True:
+        signed_areas = signed_double_areas(repaired)
+        degenerate_ids = np.flatnonzero(
+            np.abs(signed_areas) <= minimum_double_area
+        )
+        if not len(degenerate_ids):
+            return repaired
+        nondegenerate_signs = np.sign(
+            signed_areas[np.abs(signed_areas) > minimum_double_area]
+        )
+        mesh_sign = float(np.sign(np.sum(nondegenerate_signs)))
+        if mesh_sign == 0.0:
+            raise CapGenerationError(
+                "cap meshing produced no consistently oriented valid triangles"
+            )
+
+        edge_triangles: dict[tuple[int, int], list[int]] = {}
+        for triangle_id, triangle in enumerate(repaired):
+            for edge_index in range(3):
+                edge = tuple(
+                    sorted(
+                        (
+                            int(triangle[edge_index]),
+                            int(triangle[(edge_index + 1) % 3]),
+                        )
+                    )
+                )
+                edge_triangles.setdefault(edge, []).append(triangle_id)
+
+        repaired_one = False
+        for triangle_id in degenerate_ids:
+            triangle = repaired[triangle_id]
+            candidates: list[
+                tuple[float, int, np.ndarray, np.ndarray]
+            ] = []
+            for edge_index in range(3):
+                first = int(triangle[edge_index])
+                second = int(triangle[(edge_index + 1) % 3])
+                ear = int(triangle[(edge_index + 2) % 3])
+                edge = tuple(sorted((first, second)))
+                incident = edge_triangles[edge]
+                if len(incident) != 2:
+                    continue
+                neighbor_id = (
+                    incident[0] if incident[1] == triangle_id else incident[1]
+                )
+                neighbor = repaired[neighbor_id]
+                opposite = next(
+                    (
+                        int(point_id)
+                        for point_id in neighbor
+                        if point_id not in (first, second)
+                    ),
+                    None,
+                )
+                if opposite is None or opposite == ear:
+                    continue
+                new_edge = tuple(sorted((ear, opposite)))
+                if new_edge in edge_triangles:
+                    continue
+
+                replacement = np.asarray(
+                    (
+                        (ear, first, opposite),
+                        (ear, opposite, second),
+                    ),
+                    dtype=np.int64,
+                )
+                replacement_areas = signed_double_areas(replacement)
+                if np.any(
+                    replacement_areas * mesh_sign <= minimum_double_area
+                ):
+                    continue
+                candidates.append(
+                    (
+                        float(np.min(np.abs(replacement_areas))),
+                        neighbor_id,
+                        replacement[0],
+                        replacement[1],
+                    )
+                )
+
+            if candidates:
+                _, neighbor_id, first_replacement, second_replacement = max(
+                    candidates,
+                    key=lambda candidate: candidate[0],
+                )
+                repaired[triangle_id] = first_replacement
+                repaired[neighbor_id] = second_replacement
+                repaired_one = True
+                break
+
+        if not repaired_one:
+            raise CapGenerationError(
+                "cap meshing produced degenerate triangles that could not be repaired"
+            )
+
+
 def _remesh_opening(surface: SurfaceModel,
                     opening: OpeningLoop,
                     first_interior_point_id: int,
@@ -425,6 +556,13 @@ def _remesh_opening(surface: SurfaceModel,
                 for triangle in gmsh_triangles
             ],
             dtype=np.int64,
+        )
+        triangles = _repair_degenerate_cap_triangles(
+            surface,
+            opening,
+            interior_points,
+            triangles,
+            first_interior_point_id,
         )
         return _CapMesh(interior_points=interior_points, triangles=triangles)
     except CapGenerationError:

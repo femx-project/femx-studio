@@ -12,13 +12,13 @@ from vtk import (
     vtkTubeFilter,
 )
 
-from femx_studio.model import (
+from studio.model import (
     Boundary,
     BoundarySource,
     BoundaryType,
     SurfaceModel,
 )
-from femx_studio.processing import (
+from studio.processing import (
     SurfaceCutError,
     cap_openings,
     cut_surface_with_plane,
@@ -158,7 +158,7 @@ def test_invalid_cut_error_reports_topology_counts(monkeypatch) -> None:
         area_tolerance=report.area_tolerance,
     )
     monkeypatch.setattr(
-        "femx_studio.processing.cutting.validate_surface",
+        "studio.processing.cutting.validate_surface",
         lambda _surface: invalid_report,
     )
 

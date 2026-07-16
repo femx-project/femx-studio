@@ -1,8 +1,17 @@
 """Application theme tests."""
 
+import pytest
 from PySide6.QtGui import QPalette
 
-from femx_studio.gui.theme import DARK_STYLE_SHEET, apply_dark_theme
+from studio.gui.theme import (
+    DARK_STYLE_SHEET,
+    LIGHT_STYLE_SHEET,
+    StudioTheme,
+    apply_dark_theme,
+    apply_theme,
+    coerce_theme,
+    viewer_colors_for,
+)
 
 
 def test_dark_theme_sets_fusion_palette_and_widget_styles(qapp) -> None:
@@ -12,18 +21,85 @@ def test_dark_theme_sets_fusion_palette_and_widget_styles(qapp) -> None:
         apply_dark_theme(qapp)
 
         palette = qapp.palette()
-        assert palette.color(QPalette.ColorRole.Window).name() == "#20242a"
-        assert palette.color(QPalette.ColorRole.WindowText).name() == "#e8eaed"
-        assert palette.color(QPalette.ColorRole.Highlight).name() == "#536bd6"
-        assert "stop: 0 #35afd4" in qapp.styleSheet()
-        assert "stop: 1 #7d5bc5" in qapp.styleSheet()
+        assert palette.color(QPalette.ColorRole.Window).name() == "#070707"
+        assert palette.color(QPalette.ColorRole.WindowText).name() == "#ffffff"
+        assert palette.color(QPalette.ColorRole.Highlight).name() == "#202020"
+        assert "background-color: #f2f2f2" in qapp.styleSheet()
+        assert "background-color: rgba(255, 255, 255, 28)" in qapp.styleSheet()
+        assert "#465b72" not in qapp.styleSheet()
+        assert "#356c60" not in qapp.styleSheet()
+        assert "#7d5bc5" not in qapp.styleSheet()
         assert "QWidget#windowTitleBar" in qapp.styleSheet()
         assert "QPushButton#windowCloseButton:hover" in qapp.styleSheet()
         assert "QSplitter#mainSplitter::handle" in qapp.styleSheet()
         assert "QTreeWidget#projectTree::item:selected" in qapp.styleSheet()
+        assert "QTreeWidget#projectTree {\n    background-color: transparent;" in (
+            qapp.styleSheet()
+        )
         assert "QWidget#propertiesPane" in qapp.styleSheet()
-        assert "border-radius: 10px" in qapp.styleSheet()
+        assert "QToolButton#propertySectionToggle" in qapp.styleSheet()
+        assert 'QToolButton#propertySectionToggle[expanded="true"]' in (
+            qapp.styleSheet()
+        )
+        assert "border-radius: 12px" in qapp.styleSheet()
         assert qapp.styleSheet() == DARK_STYLE_SHEET
     finally:
         qapp.setPalette(previous_palette)
         qapp.setStyleSheet(previous_style_sheet)
+
+
+@pytest.mark.parametrize(
+    ("theme", "window", "text", "highlight", "style_sheet"),
+    (
+        (
+            StudioTheme.DARK,
+            "#070707",
+            "#ffffff",
+            "#202020",
+            DARK_STYLE_SHEET,
+        ),
+        (
+            StudioTheme.LIGHT,
+            "#e6e8ea",
+            "#121416",
+            "#d4d6d8",
+            LIGHT_STYLE_SHEET,
+        ),
+    ),
+)
+def test_named_themes_apply_coordinated_palettes(qapp,
+                                                  theme: StudioTheme,
+                                                  window: str,
+                                                  text: str,
+                                                  highlight: str,
+                                                  style_sheet: str
+    ) -> None:
+    previous_palette = qapp.palette()
+    previous_style_sheet = qapp.styleSheet()
+    try:
+        assert apply_theme(qapp, theme) is theme
+        palette = qapp.palette()
+        assert palette.color(QPalette.ColorRole.Window).name() == window
+        assert palette.color(QPalette.ColorRole.WindowText).name() == text
+        assert palette.color(QPalette.ColorRole.Highlight).name() == highlight
+        assert qapp.styleSheet() == style_sheet
+        assert "QTreeWidget#projectTree::item:selected" in style_sheet
+        assert "QTabBar#workspaceTabs::tab:selected" in style_sheet
+    finally:
+        qapp.setPalette(previous_palette)
+        qapp.setStyleSheet(previous_style_sheet)
+
+
+def test_invalid_saved_theme_falls_back_to_dark() -> None:
+    assert coerce_theme("retired-theme") is StudioTheme.DARK
+    assert coerce_theme("black_and_white") is StudioTheme.DARK
+
+
+@pytest.mark.parametrize("theme", tuple(StudioTheme))
+def test_viewer_uses_one_fluorescent_highlight_across_themes(
+    theme: StudioTheme,
+) -> None:
+    colors = viewer_colors_for(theme)
+
+    assert colors.openings == colors.selection == colors.cut_plane
+    assert colors.openings == pytest.approx((199 / 255, 1.0, 61 / 255))

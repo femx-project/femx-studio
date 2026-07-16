@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from femx_studio.model import BoundarySource, BoundaryType, SurfaceModel
+from studio.model import BoundarySource, BoundaryType, SurfaceModel
 
 
 class BoundaryPanel(QWidget):
@@ -56,7 +56,7 @@ class BoundaryPanel(QWidget):
         self.type_combo.setObjectName("boundaryTypeCombo")
         self.type_combo.addItems(tuple(kind.value for kind in BoundaryType))
         self.type_combo.setEnabled(False)
-        self.apply_button = QPushButton("Apply Boundary")
+        self.apply_button = QPushButton("Apply")
         self.apply_button.setObjectName("applyBoundaryButton")
         self.apply_button.setEnabled(False)
         self.apply_button.clicked.connect(self._request_update)

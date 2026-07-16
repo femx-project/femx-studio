@@ -3,14 +3,18 @@
 import numpy as np
 import pytest
 
-from femx_studio.model import BoundarySource, BoundaryType
-from femx_studio.processing import (
+from studio.model import BoundarySource, BoundaryType
+from studio.processing import (
     CapGenerationError,
     OpeningLoop,
     cap_openings,
     detect_openings,
 )
-from femx_studio.processing.capping import _cap_target_size, _triangulate_loop
+from studio.processing.capping import (
+    _cap_target_size,
+    _repair_degenerate_cap_triangles,
+    _triangulate_loop,
+)
 from tests.helpers import (
     capped_cylinder_surface,
     cylinder_surface,
@@ -27,8 +31,8 @@ def test_caps_both_open_ends_with_separate_boundaries() -> None:
     assert original.num_triangles == 48
     assert len(detect_openings(original)) == 2
     assert result.created_boundary_ids == (1, 2)
-    assert result.surface.boundaries[1].color == pytest.approx((0.66, 0.42, 0.50))
-    assert result.surface.boundaries[2].color == pytest.approx((0.36, 0.54, 0.70))
+    assert result.surface.boundaries[1].color == pytest.approx((0.90, 0.55, 0.55))
+    assert result.surface.boundaries[2].color == pytest.approx((0.50, 0.68, 0.91))
     assert set(result.cap_triangle_counts) == {1, 2}
     assert all(count > 22 for count in result.cap_triangle_counts.values())
     assert result.surface.num_points > original.num_points
@@ -195,6 +199,50 @@ def test_triangulation_revisits_ear_choice_for_thin_loop() -> None:
     assert np.all(double_areas > 2.0 * np.finfo(float).eps * 100.0)
 
 
+def test_repairs_nearly_collinear_gmsh_rim_ear_by_flipping_diagonal() -> None:
+    surface = surface_from_triangles(
+        [
+            (0.0, 0.0, 0.0),
+            (1.0e-6, 0.0, 0.0),
+            (2.0e-6, 3.0e-8, 0.0),
+            (0.0, 1.0, 0.0),
+        ],
+        [(0, 2, 3)],
+    )
+    opening = OpeningLoop(
+        point_ids=(0, 1, 2),
+        perimeter=0.0,
+        approximate_area=1.0,
+        centroid=(0.0, 0.0, 0.0),
+        plane_normal=(0.0, 0.0, 1.0),
+    )
+    interior_points = np.asarray(((1.0e-6, 1.0e-4, 0.0),))
+    triangles = np.asarray(((0, 1, 2), (0, 2, 4)), dtype=np.int64)
+
+    repaired = _repair_degenerate_cap_triangles(
+        surface,
+        opening,
+        interior_points,
+        triangles,
+        surface.num_points,
+    )
+
+    points = np.vstack((surface.points(), interior_points))
+    corners = points[repaired]
+    double_areas = np.linalg.norm(
+        np.cross(
+            corners[:, 1] - corners[:, 0],
+            corners[:, 2] - corners[:, 0],
+        ),
+        axis=1,
+    )
+    assert {tuple(sorted(triangle)) for triangle in repaired} == {
+        (1, 2, 4),
+        (0, 1, 4),
+    }
+    assert np.all(double_areas > 2.0 * np.finfo(float).eps * 100.0)
+
+
 def test_assigns_a_source_to_each_created_boundary() -> None:
     original = open_cylinder_surface()
 
@@ -205,6 +253,8 @@ def test_assigns_a_source_to_each_created_boundary() -> None:
 
     assert result.surface.boundaries[1].source is BoundarySource.ORIGINAL_OPENING
     assert result.surface.boundaries[2].source is BoundarySource.CUT
+    assert result.surface.boundaries[1].color == pytest.approx((0.90, 0.55, 0.55))
+    assert result.surface.boundaries[2].color == pytest.approx((0.50, 0.68, 0.91))
 
 
 def test_rejects_mismatched_boundary_sources() -> None:

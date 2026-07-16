@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from femx_studio.processing import SurfaceSummary
+from studio.processing import SurfaceSummary
 
 
 class ImportPanel(QWidget):

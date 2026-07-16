@@ -2,7 +2,8 @@
 
 import os
 
-from femx_studio.app import _configure_qt_platform, _request_shutdown
+from studio.app import _configure_qt_platform, _load_theme, _request_shutdown
+from studio.gui.theme import StudioTheme
 
 
 class _FakeApplication:
@@ -15,6 +16,14 @@ class _FakeApplication:
 
     def quit(self) -> None:
         self.quit_requested = True
+
+
+class _FakeSettings:
+    def __init__(self, value: object) -> None:
+        self._value = value
+
+    def value(self, _key: str, _default: object) -> object:
+        return self._value
 
 
 def test_sigint_requests_window_close_and_application_quit() -> None:
@@ -44,3 +53,8 @@ def test_explicit_qt_platform_is_preserved(monkeypatch) -> None:
     _configure_qt_platform()
 
     assert os.environ["QT_QPA_PLATFORM"] == "wayland"
+
+
+def test_saved_theme_is_loaded_with_invalid_values_falling_back() -> None:
+    assert _load_theme(_FakeSettings("light")) is StudioTheme.LIGHT
+    assert _load_theme(_FakeSettings("removed-theme")) is StudioTheme.DARK

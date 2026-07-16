@@ -2,10 +2,10 @@
 
 from pathlib import Path
 
-from femx_studio.integration import validate_femx_mesh
-from femx_studio.meshing import MeshOptions, generate_mesh
-from femx_studio.model import BoundarySource
-from femx_studio.processing import (
+from studio.integration import validate_femx_mesh
+from studio.meshing import MeshOptions, generate_mesh
+from studio.model import BoundarySource
+from studio.processing import (
     cap_openings,
     cut_surface_with_plane,
     detect_openings,

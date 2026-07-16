@@ -10,7 +10,7 @@ import numpy as np
 from vtk import vtkCellArray, vtkPoints, vtkPolyData
 from vtk.util.numpy_support import numpy_to_vtk, numpy_to_vtkIdTypeArray
 
-from femx_studio.model import SurfaceModel
+from studio.model import SurfaceModel
 
 from .openings import detect_openings
 from .validation import SurfaceValidationReport, validate_surface

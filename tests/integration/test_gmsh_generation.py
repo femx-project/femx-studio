@@ -2,8 +2,8 @@
 
 from pathlib import Path
 
-from femx_studio.integration import validate_femx_mesh
-from femx_studio.meshing import MeshOptions, generate_mesh
+from studio.integration import validate_femx_mesh
+from studio.meshing import MeshOptions, generate_mesh
 from tests.helpers import capped_cylinder_surface
 
 

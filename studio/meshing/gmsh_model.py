@@ -7,7 +7,7 @@ from dataclasses import dataclass
 import gmsh
 import numpy as np
 
-from femx_studio.model import SurfaceModel
+from studio.model import SurfaceModel
 
 
 @dataclass(frozen=True, slots=True)

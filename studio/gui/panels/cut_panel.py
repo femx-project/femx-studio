@@ -95,7 +95,7 @@ class CutPanel(QWidget):
         side_buttons.addWidget(self.opposite_side_button)
         side_buttons.addStretch(1)
 
-        self.apply_button = QPushButton("Apply Cut")
+        self.apply_button = QPushButton("Apply")
         self.apply_button.setObjectName("applyPlaneCutButton")
         self.apply_button.setSizePolicy(
             QSizePolicy.Policy.Maximum,

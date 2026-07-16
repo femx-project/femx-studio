@@ -8,7 +8,7 @@ import numpy as np
 from vtk import vtkCellArray, vtkIntArray, vtkPoints, vtkPolyData
 from vtk.util.numpy_support import numpy_to_vtk
 
-from femx_studio.model import Boundary, BoundarySource, BoundaryType, SurfaceModel
+from studio.model import Boundary, BoundarySource, BoundaryType, SurfaceModel
 
 
 def surface_from_triangles(points: list[tuple[float, float, float]],

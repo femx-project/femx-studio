@@ -6,13 +6,13 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal
 
-from femx_studio.meshing import (
+from studio.meshing import (
     GmshMeshSummary,
     MeshOptions,
     generate_mesh as _generate_mesh,
 )
-from femx_studio.model import Boundary, BoundarySource, BoundaryType, SurfaceModel
-from femx_studio.processing import (
+from studio.model import Boundary, BoundarySource, BoundaryType, SurfaceModel
+from studio.processing import (
     CapResult,
     OpeningLoop,
     PlaneCutResult,

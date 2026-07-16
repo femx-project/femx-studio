@@ -1,6 +1,6 @@
 """Surface topology validation tests."""
 
-from femx_studio.processing import validate_surface
+from studio.processing import validate_surface
 from tests.helpers import (
     capped_cylinder_surface,
     open_cylinder_surface,

@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QRectF, Qt
-from PySide6.QtGui import QMouseEvent, QPainterPath, QRegion
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QRectF, QTimer, Qt
+from PySide6.QtGui import QCursor, QMouseEvent, QPainterPath, QRegion
 from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 
-_CORNER_RADIUS = 10.0
+_CORNER_RADIUS = 12.0
 _RESIZE_MARGIN = 7
 _MAXIMIZED_PROPERTY = "framelessMaximized"
 
@@ -161,6 +161,19 @@ class OverlayWindowTitleBar(WindowTitleBar):
     def _sync_geometry(self) -> None:
         self.setGeometry(1, 1, max(self._window.width() - 2, 0), 34)
 
+    def _raise_dialog(self) -> None:
+        """Keep a newly shown modal file dialog above its parent window."""
+
+        try:
+            if self._window.isVisible():
+                self._window.raise_()
+                self._window.activateWindow()
+                self.raise_()
+        except RuntimeError:
+            # The dialog may have been closed before its queued foreground
+            # correction ran.
+            return
+
     def eventFilter(self,
                     watched: QObject,
                     event: QEvent
@@ -169,6 +182,12 @@ class OverlayWindowTitleBar(WindowTitleBar):
             if event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
                 self._sync_geometry()
                 self.raise_()
+                if event.type() == QEvent.Type.Show:
+                    # QFileDialog populates asynchronously on some window
+                    # managers. Reassert its transient stacking once those
+                    # initial events have completed, without keeping it on top.
+                    QTimer.singleShot(0, self._raise_dialog)
+                    QTimer.singleShot(150, self._raise_dialog)
             elif event.type() == QEvent.Type.WindowStateChange:
                 self.update_maximize_button()
         return super().eventFilter(watched, event)
@@ -186,6 +205,7 @@ class FramelessWindowController(QObject):
         self._resize_origin = QPoint()
         self._resize_geometry = QRect()
         self._cursor_widget: QWidget | None = None
+        self._has_resize_cursor_override = False
 
         window.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
         window.setMouseTracking(True)
@@ -249,6 +269,15 @@ class FramelessWindowController(QObject):
             self._cursor_widget.unsetCursor()
         widget.setCursor(shape)
         self._cursor_widget = widget
+        application = QApplication.instance()
+        if application is None:
+            return
+        cursor = QCursor(shape)
+        if self._has_resize_cursor_override:
+            application.changeOverrideCursor(cursor)
+        else:
+            application.setOverrideCursor(cursor)
+            self._has_resize_cursor_override = True
 
     def _restore_cursor(self) -> None:
         if self._cursor_widget is not None:
@@ -257,6 +286,11 @@ class FramelessWindowController(QObject):
             except RuntimeError:
                 pass
         self._cursor_widget = None
+        if self._has_resize_cursor_override:
+            application = QApplication.instance()
+            if application is not None:
+                application.restoreOverrideCursor()
+            self._has_resize_cursor_override = False
 
     def _begin_resize(self,
                       edges: Qt.Edges,
@@ -307,6 +341,8 @@ class FramelessWindowController(QObject):
             QEvent.Type.WindowStateChange,
         ):
             self.update_window_mask()
+        if watched is self.window and event.type() == QEvent.Type.WindowDeactivate:
+            self._restore_cursor()
 
         if not isinstance(watched, QWidget) or watched.window() is not self.window:
             return False
@@ -344,7 +380,7 @@ def install_dialog_window_frame(dialog: QWidget) -> tuple[OverlayWindowTitleBar,
     """Add black rounded chrome and full-edge resizing to a Qt dialog."""
 
     dialog.setContentsMargins(1, 35, 1, 1)
-    title_bar = OverlayWindowTitleBar(dialog)
     controller = FramelessWindowController(dialog)
+    title_bar = OverlayWindowTitleBar(dialog)
     title_bar.setMouseTracking(True)
     return title_bar, controller

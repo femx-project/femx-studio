@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from femx_studio.processing import (
+from studio.processing import (
     SurfaceRemeshError,
     detect_openings,
     estimate_surface_target_size,

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 import numpy as np
 from vtk import vtkPolyDataConnectivityFilter
 
-from femx_studio.model import SurfaceModel
+from studio.model import SurfaceModel
 
 
 @dataclass(frozen=True, slots=True)

@@ -4,9 +4,9 @@ from pathlib import Path
 
 from vtk import vtkSTLWriter
 
-from femx_studio.integration import validate_femx_mesh
-from femx_studio.meshing import MeshOptions, generate_mesh
-from femx_studio.processing import cap_openings, load_stl
+from studio.integration import validate_femx_mesh
+from studio.meshing import MeshOptions, generate_mesh
+from studio.processing import cap_openings, load_stl
 from tests.helpers import open_cylinder_surface
 
 

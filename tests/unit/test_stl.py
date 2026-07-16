@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from vtk import vtkSTLWriter
 
-from femx_studio.processing import StlLoadError, load_stl, summarize_surface
+from studio.processing import StlLoadError, load_stl, summarize_surface
 from tests.helpers import capped_cylinder_surface
 
 

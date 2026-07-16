@@ -6,7 +6,7 @@ from pathlib import Path
 
 from vtk import vtkCleanPolyData, vtkIntArray, vtkPLYReader, vtkPolyData, vtkTriangleFilter
 
-from femx_studio.model import Boundary, BoundarySource, BoundaryType, SurfaceModel
+from studio.model import Boundary, BoundarySource, BoundaryType, SurfaceModel
 
 
 class PlyLoadError(RuntimeError):

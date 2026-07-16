@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from PySide6.QtCore import QPoint, QSize, Qt
-from PySide6.QtGui import QCursor, QGuiApplication, QKeySequence
+from PySide6.QtGui import QCursor, QGuiApplication, QKeySequence, QPalette
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -19,10 +19,11 @@ from vtk import vtkCutter, vtkPLYWriter, vtkSTLWriter
 from vtkmodules.vtkCommonCore import reference
 from vtk.util.numpy_support import vtk_to_numpy
 
-from femx_studio.gui import MainWindow, VtkSurfaceView
-from femx_studio.gui.main_window import _configure_file_dialog
-from femx_studio.gui.panels import BoundaryPanel
-from femx_studio.model import BoundarySource
+from studio.gui import MainWindow, VtkSurfaceView
+from studio.gui.main_window import _configure_file_dialog
+from studio.gui.panels import BoundaryPanel
+from studio.gui.theme import StudioTheme, apply_theme, viewer_colors_for
+from studio.model import BoundarySource
 from tests.helpers import capped_cylinder_surface, open_cylinder_surface
 
 
@@ -104,6 +105,7 @@ def test_main_window_uses_black_client_title_bar(qtbot) -> None:
 
     assert window.windowFlags() & Qt.WindowType.FramelessWindowHint
     assert not window.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+    assert window.windowTitle() == "femx-studio"
     assert window.window_title_bar.objectName() == "windowTitleBar"
     assert window.window_title_bar.title_label.text() == window.windowTitle()
     assert window.window_title_bar.close_button.objectName() == "windowCloseButton"
@@ -113,11 +115,24 @@ def test_main_window_uses_black_client_title_bar(qtbot) -> None:
         "Edit",
         "View",
     ]
+    assert window.fit_action.text() == "Fit"
+    assert [
+        action.text()
+        for action in window.view_menu.actions()
+        if not action.isSeparator()
+    ] == ["Fit", "Theme", "Mesh Edges"]
+    assert [action.text() for action in window.theme_menu.actions()] == [
+        "Dark",
+        "Light",
+    ]
+    assert window.theme_action_group.isExclusive()
+    assert window.theme_actions[StudioTheme.DARK].isChecked()
     assert window.undo_cut_action.shortcut().matches(
         QKeySequence(QKeySequence.StandardKey.Undo)
     ) == QKeySequence.SequenceMatch.ExactMatch
     assert not window.undo_cut_action.isEnabled()
     assert not window.mask().contains(QPoint(0, 0))
+    assert not window.mask().contains(QPoint(5, 2))
     assert window.mask().contains(window.rect().center())
     assert window.main_splitter.handleWidth() == 3
     assert window.main_splitter.opaqueResize()
@@ -139,7 +154,18 @@ def test_main_window_uses_black_client_title_bar(qtbot) -> None:
         window.project_root_item.child(index).text(0)
         for index in range(window.project_root_item.childCount())
     ] == ["Geometry", "Boundaries", "Mesh"]
-    assert window.project_tree.iconSize() == QSize(15, 15)
+    assert window.project_pane.minimumWidth() == 118
+    assert window.project_pane.maximumWidth() == 158
+    project_margins = window.project_pane.layout().contentsMargins()
+    assert (
+        project_margins.left(),
+        project_margins.top(),
+        project_margins.right(),
+        project_margins.bottom(),
+    ) == (4, 5, 4, 4)
+    assert window.project_pane.layout().spacing() == 3
+    assert window.project_tree.indentation() == 12
+    assert window.project_tree.iconSize() == QSize(13, 13)
     for item in (
         window.geometry_item,
         window.boundaries_item,
@@ -153,20 +179,60 @@ def test_main_window_uses_black_client_title_bar(qtbot) -> None:
             for x_coordinate in range(image.width())
             for y_coordinate in range(image.height())
         )
+        colors = [
+            image.pixelColor(x_coordinate, y_coordinate)
+            for x_coordinate in range(image.width())
+            for y_coordinate in range(image.height())
+            if image.pixelColor(x_coordinate, y_coordinate).alpha() > 0
+        ]
+        assert any(
+            not (color.red() == color.green() == color.blue())
+            for color in colors
+        )
     assert [
         window.mesh_item.child(index).text(0)
         for index in range(window.mesh_item.childCount())
     ] == ["Surface Mesh", "Volume Mesh"]
+    assert window.project_root_item.isExpanded()
+    assert not window.geometry_item.isExpanded()
+    assert not window.boundaries_item.isExpanded()
+    assert not window.mesh_item.isExpanded()
+    assert window.project_tree.currentItem() is None
+    assert not window.project_tree.selectedItems()
     assert window.properties_stack.count() == 5
     assert window.properties_stack.currentIndex() == 0
-    assert window.properties_page_title.text() == "Geometry"
+    assert window.properties_page_title.text() == ""
+    assert window.properties_stack.isHidden()
     assert window.properties_stack.widget(0).widget().isAncestorOf(
         window.import_panel
     )
     assert window.properties_stack.widget(4).widget().isAncestorOf(
         window.cut_panel.editor_widget
     )
+    geometry_sections = window.property_sections[0]
+    assert [section.title for section in geometry_sections] == [
+        "Import Surface",
+        "Geometry Tools",
+        "Existing Openings",
+    ]
+    assert [section.is_expanded for section in geometry_sections] == [
+        True,
+        False,
+        False,
+    ]
+    assert geometry_sections[0].toggle_button.arrowType() == Qt.ArrowType.DownArrow
+    assert geometry_sections[1].toggle_button.arrowType() == Qt.ArrowType.RightArrow
+    assert not geometry_sections[0].body.isHidden()
+    assert geometry_sections[1].body.isHidden()
+    geometry_sections[1].toggle_button.click()
+    assert geometry_sections[0].is_expanded
+    assert geometry_sections[1].is_expanded
+    assert not geometry_sections[1].body.isHidden()
+    geometry_sections[0].toggle_button.click()
+    assert not geometry_sections[0].is_expanded
+    assert geometry_sections[0].body.isHidden()
     window.project_tree.setCurrentItem(window.boundaries_item)
+    assert window.properties_stack.isVisible()
     assert window.properties_stack.currentIndex() == 2
     assert window.properties_page_title.text() == "Boundaries"
     assert window.properties_stack.widget(2).widget().isAncestorOf(
@@ -216,9 +282,10 @@ def test_main_window_uses_black_client_title_bar(qtbot) -> None:
     for edges, expected_shape in cursor_shapes.items():
         controller._set_resize_cursor(edges, window)
         assert window.cursor().shape() == expected_shape
-        assert QApplication.overrideCursor() is None
+        assert QApplication.overrideCursor().shape() == expected_shape
     controller._restore_cursor()
     assert window.cursor().shape() == Qt.CursorShape.ArrowCursor
+    assert QApplication.overrideCursor() is None
 
     original_geometry = window.geometry()
     controller._manual_resize_edges = Qt.Edge.RightEdge | Qt.Edge.BottomEdge
@@ -252,6 +319,8 @@ def test_file_dialog_uses_compact_monochrome_tool_icons(qtbot) -> None:
     _configure_file_dialog(dialog)
 
     assert dialog.testOption(QFileDialog.Option.DontUseNativeDialog)
+    assert dialog.windowModality() == Qt.WindowModality.WindowModal
+    assert dialog.windowFlags() & Qt.WindowType.WindowStaysOnTopHint
     assert dialog.windowFlags() & Qt.WindowType.FramelessWindowHint
     assert dialog.contentsMargins().top() == 35
     assert dialog.window_title_bar.title_label.text() == dialog.windowTitle()
@@ -300,17 +369,71 @@ def test_file_dialog_uses_compact_monochrome_tool_icons(qtbot) -> None:
         )
 
 
+@pytest.mark.parametrize(
+    ("theme", "minimum_brightness", "maximum_brightness"),
+    (
+        (StudioTheme.DARK, 240, 255),
+        (StudioTheme.LIGHT, 0, 40),
+    ),
+)
+def test_file_dialog_icons_follow_active_theme(qtbot,
+                                                qapp,
+                                                theme: StudioTheme,
+                                                minimum_brightness: int,
+                                                maximum_brightness: int
+    ) -> None:
+    previous_palette = qapp.palette()
+    previous_style_sheet = qapp.styleSheet()
+    try:
+        apply_theme(qapp, theme)
+        dialog = QFileDialog()
+        qtbot.addWidget(dialog)
+        _configure_file_dialog(dialog)
+
+        button = dialog.findChild(QToolButton, "newFolderButton")
+        assert button is not None
+        image = button.icon().pixmap(button.iconSize()).toImage()
+        colors = [
+            image.pixelColor(x_coordinate, y_coordinate)
+            for x_coordinate in range(image.width())
+            for y_coordinate in range(image.height())
+            if image.pixelColor(x_coordinate, y_coordinate).alpha() > 0
+        ]
+        brightness = [
+            max(color.red(), color.green(), color.blue())
+            for color in colors
+        ]
+        assert brightness
+        assert min(brightness) >= minimum_brightness
+        assert max(brightness) <= maximum_brightness
+    finally:
+        qapp.setPalette(previous_palette)
+        qapp.setStyleSheet(previous_style_sheet)
+
+
 def test_vtk_view_maps_boundary_metadata_to_cell_colors(qtbot) -> None:
     surface = capped_cylinder_surface(resolution=8)
     view = VtkSurfaceView()
     qtbot.addWidget(view)
 
+    theme_colors = viewer_colors_for(StudioTheme.DARK)
     assert view.renderer.GetGradientBackground()
-    assert view.renderer.GetBackground() == pytest.approx((0.21, 0.22, 0.24))
-    assert view.renderer.GetBackground2() == pytest.approx((0.33, 0.35, 0.39))
+    assert view.renderer.GetBackground() == pytest.approx(theme_colors.background)
+    assert view.renderer.GetBackground2() == pytest.approx(
+        theme_colors.background_top
+    )
     assert not view.actor.GetProperty().GetEdgeVisibility()
     assert view.actor.GetProperty().GetEdgeColor() == pytest.approx(
-        (0.05, 0.08, 0.13)
+        theme_colors.edge
+    )
+    assert view.openings_actor.GetProperty().GetColor() == pytest.approx(
+        theme_colors.openings
+    )
+    assert view.selection_actor.GetProperty().GetColor() == pytest.approx(
+        theme_colors.selection
+    )
+    assert view.cut_representation.GetPlaneProperty().GetColor() == pytest.approx(
+        theme_colors.cut_plane
     )
     view.set_mesh_edges_visible(True)
     view.set_mesh_edge_width(0.4)
@@ -359,6 +482,51 @@ def test_vtk_view_maps_boundary_metadata_to_cell_colors(qtbot) -> None:
     view.vtk_widget.setCursor(Qt.CursorShape.BlankCursor)
     view.vtk_widget.ShowCursor()
     assert view.vtk_widget.cursor().shape() is Qt.CursorShape.ArrowCursor
+
+
+def test_view_menu_switches_widget_and_gradient_viewer_themes(qtbot,
+                                                               qapp
+    ) -> None:
+    previous_palette = qapp.palette()
+    previous_style_sheet = qapp.styleSheet()
+    window = MainWindow(theme=StudioTheme.DARK)
+    qtbot.addWidget(window)
+    changed: list[str] = []
+    window.theme_changed.connect(changed.append)
+    try:
+        window.theme_actions[StudioTheme.LIGHT].trigger()
+
+        assert window.current_theme is StudioTheme.LIGHT
+        assert window.theme_actions[StudioTheme.LIGHT].isChecked()
+        assert not window.theme_actions[StudioTheme.DARK].isChecked()
+        assert qapp.palette().color(QPalette.ColorRole.Window).name() == "#e6e8ea"
+        light_colors = viewer_colors_for(StudioTheme.LIGHT)
+        assert window.vtk_view.renderer.GetGradientBackground()
+        assert window.vtk_view.renderer.GetBackground() == pytest.approx(
+            light_colors.background
+        )
+        assert window.vtk_view.renderer.GetBackground2() == pytest.approx(
+            light_colors.background_top
+        )
+
+        window.theme_actions[StudioTheme.DARK].trigger()
+
+        assert window.current_theme is StudioTheme.DARK
+        assert window.theme_action_group.checkedAction() is (
+            window.theme_actions[StudioTheme.DARK]
+        )
+        assert qapp.palette().color(QPalette.ColorRole.Window).name() == "#070707"
+        dark_colors = viewer_colors_for(StudioTheme.DARK)
+        assert window.vtk_view.renderer.GetBackground() == pytest.approx(
+            dark_colors.background
+        )
+        assert window.vtk_view.renderer.GetBackground2() == pytest.approx(
+            dark_colors.background_top
+        )
+        assert changed == ["light", "dark"]
+    finally:
+        qapp.setPalette(previous_palette)
+        qapp.setStyleSheet(previous_style_sheet)
 
 
 def test_main_window_controls_mesh_edge_overlay(qtbot) -> None:
@@ -446,6 +614,7 @@ def test_opening_workflow_updates_overlay_caps_and_boundaries(qtbot,
     assert not window.vtk_view.openings_actor.GetVisibility()
     assert window.boundary_panel.table.rowCount() == 3
     assert window.boundary_panel.table.columnCount() == 4
+    assert window.boundary_panel.apply_button.text() == "Apply"
     assert [
         window.boundary_panel.table.horizontalHeaderItem(column).text()
         for column in range(4)
@@ -564,6 +733,7 @@ def test_plane_cut_workflow_applies_caps_and_undoes(qtbot,
     assert window.cut_panel.normal_side_button.isChecked()
     assert not window.cut_panel.opposite_side_button.isChecked()
     assert not window.undo_cut_action.isEnabled()
+    assert window.cut_panel.apply_button.text() == "Apply"
     assert window.cut_panel.apply_button.isEnabled()
 
     window.cut_panel.opposite_side_button.click()
@@ -594,6 +764,9 @@ def test_plane_cut_workflow_applies_caps_and_undoes(qtbot,
     assert window.cap_openings()
     created_id = max(window.session.surface.boundaries)
     assert window.session.surface.boundaries[created_id].source is BoundarySource.CUT
+    assert window.session.surface.boundaries[created_id].color == pytest.approx(
+        (0.90, 0.55, 0.55)
+    )
     assert window.validation_panel.status_value.text() == "Ready for volume meshing"
 
     window.undo_cut_action.trigger()

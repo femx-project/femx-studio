@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 from vtk import vtkCleanPolyData, vtkIntArray, vtkPolyData, vtkSTLReader, vtkTriangleFilter
 
-from femx_studio.model import Boundary, BoundarySource, BoundaryType, SurfaceModel
+from studio.model import Boundary, BoundarySource, BoundaryType, SurfaceModel
 
 
 class StlLoadError(RuntimeError):

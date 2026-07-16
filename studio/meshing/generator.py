@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import gmsh
 
-from femx_studio.model import SurfaceModel
+from studio.model import SurfaceModel
 
 from .gmsh_model import build_discrete_volume
 

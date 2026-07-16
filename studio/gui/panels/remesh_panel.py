@@ -13,8 +13,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from femx_studio.model import SurfaceModel
-from femx_studio.processing import (
+from studio.model import SurfaceModel
+from studio.processing import (
     SurfaceRemeshError,
     SurfaceRemeshResult,
     estimate_surface_target_size,

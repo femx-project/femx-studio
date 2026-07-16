@@ -22,11 +22,14 @@ def _configure_qt_platform() -> None:
 
 _configure_qt_platform()
 
-from PySide6.QtCore import QCoreApplication, QTimer
+from PySide6.QtCore import QCoreApplication, QSettings, QTimer
 from PySide6.QtWidgets import QApplication
 
-from femx_studio.gui import MainWindow
-from femx_studio.gui.theme import apply_dark_theme
+from studio.gui import MainWindow
+from studio.gui.theme import DEFAULT_THEME, StudioTheme, apply_theme, coerce_theme
+
+
+_THEME_SETTING_KEY = "appearance/theme"
 
 
 def _request_shutdown(application: QApplication,
@@ -53,17 +56,30 @@ def _install_sigint_shutdown(application: QApplication) -> QTimer:
     return timer
 
 
+def _load_theme(settings: QSettings) -> StudioTheme:
+    """Load the saved theme while tolerating stale setting values."""
+
+    return coerce_theme(
+        settings.value(_THEME_SETTING_KEY, DEFAULT_THEME.value)
+    )
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Create and run the femx-studio desktop application."""
 
     arguments = list(sys.argv if argv is None else argv)
     application = QApplication(arguments)
-    apply_dark_theme(application)
     QCoreApplication.setOrganizationName("femx")
     QCoreApplication.setApplicationName("femx-studio")
+    settings = QSettings()
+    selected_theme = _load_theme(settings)
+    apply_theme(application, selected_theme)
     sigint_timer = _install_sigint_shutdown(application)
 
-    window = MainWindow()
+    window = MainWindow(theme=selected_theme)
+    window.theme_changed.connect(
+        lambda theme: settings.setValue(_THEME_SETTING_KEY, theme)
+    )
     window.show()
     # XWayland window managers can ignore a position requested before the
     # native window exists and leave it at their off-screen staging location.

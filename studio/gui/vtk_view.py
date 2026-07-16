@@ -26,8 +26,9 @@ import vtkmodules.vtkInteractionStyle  # noqa: F401
 import vtkmodules.vtkRenderingOpenGL2  # noqa: F401  # register OpenGL backend
 from vtkmodules.vtkInteractionStyle import vtkInteractorStyleTrackballCamera
 
-from femx_studio.model import BoundaryType, SurfaceModel
-from femx_studio.processing import OpeningLoop
+from studio.gui.theme import DEFAULT_THEME, ViewerColors, viewer_colors_for
+from studio.model import BoundaryType, SurfaceModel
+from studio.processing import OpeningLoop
 
 
 _COLOR_ARRAY_NAME = "boundary_color"
@@ -72,8 +73,8 @@ class VtkSurfaceView(QWidget):
         layout.addWidget(self.vtk_widget)
 
         self.renderer = vtkRenderer()
-        self.renderer.SetBackground(0.21, 0.22, 0.24)
-        self.renderer.SetBackground2(0.33, 0.35, 0.39)
+        self.renderer.SetBackground(0.06, 0.08, 0.12)
+        self.renderer.SetBackground2(0.12, 0.17, 0.23)
         self.renderer.GradientBackgroundOn()
         self.vtk_widget.GetRenderWindow().AddRenderer(self.renderer)
 
@@ -87,7 +88,7 @@ class VtkSurfaceView(QWidget):
         self.actor.SetMapper(self.mapper)
         self.actor.GetProperty().SetInterpolationToFlat()
         self.actor.GetProperty().SetOpacity(1.0)
-        self.actor.GetProperty().SetEdgeColor(0.05, 0.08, 0.13)
+        self.actor.GetProperty().SetEdgeColor(0.03, 0.06, 0.10)
         self.actor.GetProperty().SetLineWidth(1.0)
         self.actor.GetProperty().EdgeVisibilityOff()
         self.actor.ForceOpaqueOn()
@@ -97,7 +98,7 @@ class VtkSurfaceView(QWidget):
         self.openings_mapper = vtkPolyDataMapper()
         self.openings_actor = vtkActor()
         self.openings_actor.SetMapper(self.openings_mapper)
-        self.openings_actor.GetProperty().SetColor(0.30, 0.86, 1.0)
+        self.openings_actor.GetProperty().SetColor(0.34, 0.66, 0.90)
         self.openings_actor.GetProperty().SetLineWidth(4.0)
         self.openings_actor.SetVisibility(False)
         self.renderer.AddActor(self.openings_actor)
@@ -115,7 +116,7 @@ class VtkSurfaceView(QWidget):
         )
         self.selection_actor = vtkActor()
         self.selection_actor.SetMapper(self.selection_mapper)
-        self.selection_actor.GetProperty().SetColor(0.68, 0.48, 1.0)
+        self.selection_actor.GetProperty().SetColor(0.84, 0.61, 0.29)
         self.selection_actor.GetProperty().SetLineWidth(1.5)
         self.selection_actor.GetProperty().RenderLinesAsTubesOn()
         self.selection_actor.GetProperty().LightingOff()
@@ -149,7 +150,7 @@ class VtkSurfaceView(QWidget):
         self.cut_representation = vtkImplicitPlaneRepresentation()
         self.cut_representation.SetPlaceFactor(1.05)
         self.cut_representation.DrawPlaneOn()
-        self.cut_representation.GetPlaneProperty().SetColor(0.25, 0.75, 1.0)
+        self.cut_representation.GetPlaneProperty().SetColor(0.72, 0.95, 0.29)
         self.cut_representation.GetPlaneProperty().SetOpacity(0.18)
         self.cut_widget = vtkImplicitPlaneWidget2()
         self.cut_widget.SetInteractor(self.interactor)
@@ -158,6 +159,21 @@ class VtkSurfaceView(QWidget):
         self.cut_widget.AddObserver(vtkCommand.InteractionEvent, self._move_cut_plane)
         self.cut_active = False
         self.cut_keep_positive = True
+        self.set_theme_colors(viewer_colors_for(DEFAULT_THEME))
+
+    def set_theme_colors(self,
+                         colors: ViewerColors
+        ) -> None:
+        """Apply coordinated colors while preserving the gradient viewer."""
+
+        self.renderer.SetBackground(*colors.background)
+        self.renderer.SetBackground2(*colors.background_top)
+        self.renderer.GradientBackgroundOn()
+        self.actor.GetProperty().SetEdgeColor(*colors.edge)
+        self.openings_actor.GetProperty().SetColor(*colors.openings)
+        self.selection_actor.GetProperty().SetColor(*colors.selection)
+        self.cut_representation.GetPlaneProperty().SetColor(*colors.cut_plane)
+        self._render_if_visible()
 
     def set_surface(self,
                     surface: SurfaceModel

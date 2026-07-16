@@ -6,8 +6,8 @@ import pytest
 from PySide6.QtTest import QSignalSpy
 from vtk import vtkPLYWriter, vtkSTLWriter
 
-from femx_studio.gui import StudioSession
-from femx_studio.model import BoundarySource, BoundaryType
+from studio.gui import StudioSession
+from studio.model import BoundarySource, BoundaryType
 from tests.helpers import capped_cylinder_surface, open_cylinder_surface
 
 

@@ -4,14 +4,16 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QFileInfo, QPointF, QSize, Qt
+from PySide6.QtCore import QEvent, QFileInfo, QPointF, QSize, Qt, Signal
 from PySide6.QtGui import (
     QAction,
+    QActionGroup,
     QColor,
     QCursor,
     QGuiApplication,
     QIcon,
     QKeySequence,
+    QPalette,
     QPainter,
     QPen,
     QPixmap,
@@ -42,7 +44,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from femx_studio.gui.panels import (
+from studio.gui.panels import (
     BoundaryPanel,
     CutPanel,
     ImportPanel,
@@ -52,15 +54,25 @@ from femx_studio.gui.panels import (
     RemeshPanel,
     ValidationPanel,
 )
-from femx_studio.gui.session import StudioSession
-from femx_studio.gui.vtk_view import VtkSurfaceView
-from femx_studio.gui.window_frame import (
+from studio.gui.property_section import PropertySection
+from studio.gui.session import StudioSession
+from studio.gui.theme import (
+    DEFAULT_THEME,
+    THEME_DESCRIPTIONS,
+    THEME_LABELS,
+    StudioTheme,
+    apply_theme,
+    coerce_theme,
+    viewer_colors_for,
+)
+from studio.gui.vtk_view import VtkSurfaceView
+from studio.gui.window_frame import (
     FramelessWindowController,
     WindowTitleBar,
     install_dialog_window_frame,
 )
-from femx_studio.meshing import GmshMeshSummary
-from femx_studio.model import SurfaceModel
+from studio.meshing import GmshMeshSummary
+from studio.model import SurfaceModel
 
 
 _PAGE_ROLE = int(Qt.ItemDataRole.UserRole)
@@ -78,69 +90,23 @@ _MESH_WORKSPACE = 1
 
 
 def _project_icon(kind: str) -> QIcon:
-    """Draw a compact glowing line icon for a project-data category."""
+    """Load a project-data category icon from the bundled SVG assets."""
 
-    colors = {
-        "geometry": QColor("#70d8ff"),
-        "boundaries": QColor("#b99cff"),
-        "mesh": QColor("#83aaff"),
+    filenames = {
+        "geometry": "geometry.svg",
+        "boundaries": "boundary.svg",
+        "mesh": "mesh.svg",
     }
-    try:
-        accent = colors[kind]
-    except KeyError as error:
-        raise ValueError(f"unknown project icon kind: {kind}") from error
-
-    geometry_lines = (
-        ((10.0, 2.5), (3.0, 6.5)),
-        ((10.0, 2.5), (17.0, 6.5)),
-        ((10.0, 2.5), (10.0, 10.5)),
-        ((3.0, 6.5), (10.0, 10.5)),
-        ((17.0, 6.5), (10.0, 10.5)),
-        ((3.0, 6.5), (3.0, 13.5)),
-        ((17.0, 6.5), (17.0, 13.5)),
-        ((10.0, 10.5), (10.0, 17.5)),
-        ((3.0, 13.5), (10.0, 17.5)),
-        ((17.0, 13.5), (10.0, 17.5)),
-    )
-    mesh_lines = (
-        ((10.0, 2.5), (2.5, 17.0)),
-        ((10.0, 2.5), (17.5, 17.0)),
-        ((2.5, 17.0), (17.5, 17.0)),
-        ((10.0, 2.5), (10.0, 11.0)),
-        ((2.5, 17.0), (10.0, 11.0)),
-        ((17.5, 17.0), (10.0, 11.0)),
-    )
-
-    pixmap = QPixmap(20, 20)
-    pixmap.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(pixmap)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    for color, width in (
-        (QColor(accent.red(), accent.green(), accent.blue(), 75), 3.8),
-        (accent, 1.45),
-    ):
-        pen = QPen(color, width)
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-        painter.setPen(pen)
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        if kind == "boundaries":
-            painter.drawEllipse(3, 3, 14, 14)
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(color)
-            radius = 2.2 if width > 2.0 else 1.35
-            for point in (QPointF(10, 3), QPointF(16.5, 11), QPointF(5, 15.5)):
-                painter.drawEllipse(point, radius, radius)
-        else:
-            lines = geometry_lines if kind == "geometry" else mesh_lines
-            for start, end in lines:
-                painter.drawLine(QPointF(*start), QPointF(*end))
-    painter.end()
-    return QIcon(pixmap)
+    if kind not in filenames:
+        raise ValueError(f"unknown project icon kind: {kind}")
+    icon_path = Path(__file__).resolve().parents[2] / "icons" / filenames[kind]
+    return QIcon(str(icon_path))
 
 
-def _file_dialog_icon(kind: str) -> QIcon:
-    """Draw one compact monochrome file-dialog tool icon."""
+def _file_dialog_icon(kind: str,
+                      color: QColor
+        ) -> QIcon:
+    """Draw one compact file-dialog icon in the active theme color."""
 
     chevrons = {
         "back": ((15.0, 4.0), (7.0, 11.0), (15.0, 18.0)),
@@ -151,7 +117,7 @@ def _file_dialog_icon(kind: str) -> QIcon:
     pixmap.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    pen = QPen(QColor("#cccccc"), 1.7)
+    pen = QPen(color, 1.7)
     pen.setCapStyle(Qt.PenCapStyle.RoundCap)
     pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
     painter.setPen(pen)
@@ -203,7 +169,7 @@ def _file_dialog_icon(kind: str) -> QIcon:
         painter.drawLine(QPointF(11, 15), QPointF(11, 18))
         painter.drawLine(QPointF(7, 19), QPointF(15, 19))
     elif kind == "list":
-        painter.setBrush(QColor("#cccccc"))
+        painter.setBrush(color)
         for y_coordinate in (6.0, 11.0, 16.0):
             painter.drawEllipse(QPointF(4.5, y_coordinate), 0.8, 0.8)
             painter.drawLine(
@@ -232,7 +198,13 @@ def _file_dialog_icon(kind: str) -> QIcon:
 
 
 class _MonochromeFileIconProvider(QFileIconProvider):
-    """Supply neutral icons for file-dialog locations and entries."""
+    """Supply theme-aware icons for file-dialog locations and entries."""
+
+    def __init__(self,
+                 color: QColor
+        ) -> None:
+        super().__init__()
+        self._color = QColor(color)
 
     def icon(self,
              icon_type_or_info
@@ -250,14 +222,17 @@ class _MonochromeFileIconProvider(QFileIconProvider):
             kind = "folder"
         else:
             kind = "file"
-        return _file_dialog_icon(kind)
+        return _file_dialog_icon(kind, self._color)
 
 
 def _configure_file_dialog(dialog: QFileDialog) -> None:
     """Use the styled Qt dialog and compact monochrome controls."""
 
     dialog.setOption(QFileDialog.Option.DontUseNativeDialog, True)
-    dialog._monochrome_icon_provider = _MonochromeFileIconProvider()
+    dialog.setWindowModality(Qt.WindowModality.WindowModal)
+    dialog.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
+    icon_color = dialog.palette().color(QPalette.ColorRole.ButtonText)
+    dialog._monochrome_icon_provider = _MonochromeFileIconProvider(icon_color)
     dialog.setIconProvider(dialog._monochrome_icon_provider)
     for button in dialog.findChildren(QToolButton):
         button.setIconSize(QSize(10, 10))
@@ -267,12 +242,12 @@ def _configure_file_dialog(dialog: QFileDialog) -> None:
     ):
         view.setIconSize(QSize(14, 14))
     icons = {
-        "backButton": _file_dialog_icon("back"),
-        "forwardButton": _file_dialog_icon("forward"),
-        "toParentButton": _file_dialog_icon("parent"),
-        "newFolderButton": _file_dialog_icon("new_folder"),
-        "listModeButton": _file_dialog_icon("list"),
-        "detailModeButton": _file_dialog_icon("detail"),
+        "backButton": _file_dialog_icon("back", icon_color),
+        "forwardButton": _file_dialog_icon("forward", icon_color),
+        "toParentButton": _file_dialog_icon("parent", icon_color),
+        "newFolderButton": _file_dialog_icon("new_folder", icon_color),
+        "listModeButton": _file_dialog_icon("list", icon_color),
+        "detailModeButton": _file_dialog_icon("detail", icon_color),
     }
     for object_name, icon in icons.items():
         button = dialog.findChild(QToolButton, object_name)
@@ -286,13 +261,17 @@ def _configure_file_dialog(dialog: QFileDialog) -> None:
 class MainWindow(QMainWindow):
     """Compose workflow panels and the central VTK surface view."""
 
+    theme_changed = Signal(str)
+
     def __init__(self,
                  session: StudioSession | None = None,
-                 parent: QWidget | None = None
+                 parent: QWidget | None = None,
+                 theme: StudioTheme | str = DEFAULT_THEME
         ) -> None:
         super().__init__(parent)
+        self.current_theme = coerce_theme(theme)
         self.setObjectName("mainWindow")
-        self.setWindowTitle("femx-studio — Surface Preprocessing")
+        self.setWindowTitle("femx-studio")
         self.setCursor(Qt.CursorShape.ArrowCursor)
         self._set_initial_window_geometry()
         self._build_window_chrome()
@@ -326,6 +305,7 @@ class MainWindow(QMainWindow):
 
         self._build_central_widget()
         self._build_actions()
+        self.set_theme(self.current_theme, emit_change=False)
         self._connect_session()
         self._show_status_message("Ready")
         self.statusBar().setSizeGripEnabled(False)
@@ -385,11 +365,11 @@ class MainWindow(QMainWindow):
 
         self.project_pane = QWidget()
         self.project_pane.setObjectName("projectPane")
-        self.project_pane.setMinimumWidth(150)
-        self.project_pane.setMaximumWidth(215)
+        self.project_pane.setMinimumWidth(118)
+        self.project_pane.setMaximumWidth(158)
         project_layout = QVBoxLayout(self.project_pane)
-        project_layout.setContentsMargins(7, 8, 7, 7)
-        project_layout.setSpacing(5)
+        project_layout.setContentsMargins(4, 5, 4, 4)
+        project_layout.setSpacing(3)
 
         project_title = QLabel("PROJECT")
         project_title.setObjectName("projectPaneTitle")
@@ -397,8 +377,8 @@ class MainWindow(QMainWindow):
         self.project_tree.setObjectName("projectTree")
         self.project_tree.setHeaderHidden(True)
         self.project_tree.setRootIsDecorated(True)
-        self.project_tree.setIndentation(15)
-        self.project_tree.setIconSize(QSize(15, 15))
+        self.project_tree.setIndentation(12)
+        self.project_tree.setIconSize(QSize(13, 13))
         self.project_tree.setUniformRowHeights(True)
         project_layout.addWidget(project_title)
         project_layout.addWidget(self.project_tree, 1)
@@ -429,23 +409,29 @@ class MainWindow(QMainWindow):
         properties_layout.addWidget(self.properties_stack, 1)
 
         page_definitions = (
-            ("Geometry", (self.import_panel, self.cut_panel, self.openings_panel)),
             (
-                "Surface Mesh",
-                (
-                    self.mesh_display_panel,
-                    self.validation_panel,
-                    self.remesh_panel,
-                ),
+                ("Import Surface", self.import_panel),
+                ("Geometry Tools", self.cut_panel),
+                ("Existing Openings", self.openings_panel),
             ),
-            ("Boundaries", (self.boundary_panel,)),
-            ("Volume Mesh", (self.meshing_panel,)),
+            (
+                ("Display", self.mesh_display_panel),
+                ("Validation", self.validation_panel),
+                ("Surface Remesh", self.remesh_panel),
+            ),
+            (("Boundaries", self.boundary_panel),),
+            (("Volume Mesh", self.meshing_panel),),
         )
-        for _title, panels in page_definitions:
-            self.properties_stack.addWidget(self._property_page(panels))
-        self.properties_stack.addWidget(
-            self._property_page((self.cut_panel.editor_widget,))
+        self.property_sections: dict[int, tuple[PropertySection, ...]] = {}
+        for page_index, definitions in enumerate(page_definitions):
+            page, sections = self._property_page(definitions)
+            self.property_sections[page_index] = sections
+            self.properties_stack.addWidget(page)
+        cut_page, cut_sections = self._property_page(
+            (("Plane Cut", self.cut_panel.editor_widget),)
         )
+        self.property_sections[_CUT_PLANE_PAGE] = cut_sections
+        self.properties_stack.addWidget(cut_page)
 
         self.project_root_item = QTreeWidgetItem(("Untitled",))
         root_font = self.project_root_item.font(0)
@@ -516,13 +502,16 @@ class MainWindow(QMainWindow):
         self.volume_mesh_output_item: QTreeWidgetItem | None = None
 
         self.project_root_item.setExpanded(True)
-        self.geometry_item.setExpanded(True)
-        self.boundaries_item.setExpanded(True)
-        self.mesh_item.setExpanded(True)
+        self.geometry_item.setExpanded(False)
+        self.boundaries_item.setExpanded(False)
+        self.mesh_item.setExpanded(False)
 
         self.project_tree.currentItemChanged.connect(self._show_property_page)
         self.workspace_tabs.currentChanged.connect(self._switch_workspace)
-        self.project_tree.setCurrentItem(self.geometry_item)
+        self.project_tree.clearSelection()
+        self.project_tree.setCurrentItem(None)
+        self.properties_page_title.clear()
+        self.properties_stack.setVisible(False)
 
         self.main_splitter = QSplitter(Qt.Orientation.Horizontal)
         self.main_splitter.setObjectName("mainSplitter")
@@ -536,7 +525,7 @@ class MainWindow(QMainWindow):
         self.main_splitter.setStretchFactor(2, 0)
         for index in range(3):
             self.main_splitter.setCollapsible(index, False)
-        self.main_splitter.setSizes((175, 735, 290))
+        self.main_splitter.setSizes((132, 778, 290))
 
         self.activity_panel = QWidget()
         self.activity_panel.setObjectName("activityPanel")
@@ -596,17 +585,21 @@ class MainWindow(QMainWindow):
         item.setData(0, _WORKSPACE_ROLE, workspace_index)
 
     def _property_page(self,
-                       panels: tuple[QWidget, ...]
-        ) -> QScrollArea:
+                       definitions: tuple[tuple[str, QWidget], ...]
+        ) -> tuple[QScrollArea, tuple[PropertySection, ...]]:
         """Wrap one group of existing controls in a scrollable property page."""
 
         page = QWidget()
         page.setObjectName("propertyPage")
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(7, 7, 7, 7)
-        layout.setSpacing(7)
-        for panel in panels:
-            layout.addWidget(panel)
+        layout.setContentsMargins(5, 5, 5, 5)
+        layout.setSpacing(4)
+        sections = tuple(
+            PropertySection(title, panel, expanded=index == 0)
+            for index, (title, panel) in enumerate(definitions)
+        )
+        for section in sections:
+            layout.addWidget(section)
         layout.addStretch(1)
 
         scroll_area = QScrollArea()
@@ -614,7 +607,7 @@ class MainWindow(QMainWindow):
         scroll_area.setWidgetResizable(True)
         scroll_area.setFrameShape(QScrollArea.Shape.NoFrame)
         scroll_area.setWidget(page)
-        return scroll_area
+        return scroll_area, sections
 
     def _show_property_page(self,
                             current: QTreeWidgetItem | None,
@@ -623,11 +616,16 @@ class MainWindow(QMainWindow):
         """Show the property page represented by the selected project item."""
 
         if current is None:
+            self.properties_page_title.clear()
+            self.properties_stack.setVisible(False)
+            if self.boundary_panel.selected_boundary_id is not None:
+                self.boundary_panel.select_boundary(None)
             return
         page_index = current.data(0, _PAGE_ROLE)
         if not isinstance(page_index, int):
             return
         self.properties_stack.setCurrentIndex(page_index)
+        self.properties_stack.setVisible(True)
         self.properties_page_title.setText(current.text(0))
         workspace_index = current.data(0, _WORKSPACE_ROLE)
         if (
@@ -788,7 +786,7 @@ class MainWindow(QMainWindow):
         self.open_action.setShortcut(QKeySequence.StandardKey.Open)
         self.open_action.triggered.connect(self._choose_surface)
 
-        self.fit_action = QAction("Fit to View", self)
+        self.fit_action = QAction("Fit", self)
         self.fit_action.setObjectName("fitViewAction")
         self.fit_action.setEnabled(False)
         self.fit_action.triggered.connect(self.vtk_view.fit_to_view)
@@ -819,9 +817,35 @@ class MainWindow(QMainWindow):
         edit_menu = self.app_menu_bar.addMenu("Edit")
         edit_menu.addAction(self.undo_cut_action)
 
-        view_menu = self.app_menu_bar.addMenu("View")
-        view_menu.addAction(self.fit_action)
-        view_menu.addAction(self.mesh_edges_action)
+        self.view_menu = self.app_menu_bar.addMenu("View")
+        self.view_menu.addAction(self.fit_action)
+
+        self.theme_menu = self.view_menu.addMenu("Theme")
+        self.theme_action_group = QActionGroup(self)
+        self.theme_action_group.setExclusive(True)
+        self.theme_actions: dict[StudioTheme, QAction] = {}
+        object_names = {
+            StudioTheme.DARK: "darkThemeAction",
+            StudioTheme.LIGHT: "lightThemeAction",
+        }
+        for theme in StudioTheme:
+            action = QAction(THEME_LABELS[theme], self)
+            action.setObjectName(object_names[theme])
+            action.setCheckable(True)
+            action.setStatusTip(THEME_DESCRIPTIONS[theme])
+            action.setData(theme.value)
+            action.setChecked(theme is self.current_theme)
+            action.triggered.connect(
+                lambda _checked=False, selected_theme=theme: self.set_theme(
+                    selected_theme
+                )
+            )
+            self.theme_action_group.addAction(action)
+            self.theme_menu.addAction(action)
+            self.theme_actions[theme] = action
+
+        self.view_menu.addSeparator()
+        self.view_menu.addAction(self.mesh_edges_action)
 
         self.import_panel.browse_requested.connect(self._choose_surface)
         self.import_panel.import_requested.connect(self.load_surface)
@@ -841,6 +865,25 @@ class MainWindow(QMainWindow):
         self.mesh_display_panel.edge_width_changed.connect(
             self.vtk_view.set_mesh_edge_width
         )
+
+    def set_theme(self,
+                  theme: StudioTheme | str,
+                  *,
+                  emit_change: bool = True
+        ) -> None:
+        """Apply one named widget and viewer theme to the running window."""
+
+        selected_theme = coerce_theme(theme)
+        application = QApplication.instance()
+        if isinstance(application, QApplication):
+            apply_theme(application, selected_theme)
+        self.vtk_view.set_theme_colors(viewer_colors_for(selected_theme))
+        self.current_theme = selected_theme
+        action = self.theme_actions.get(selected_theme)
+        if action is not None:
+            action.setChecked(True)
+        if emit_change:
+            self.theme_changed.emit(selected_theme.value)
 
     def _set_mesh_edges_visible(self,
                                 visible: bool
