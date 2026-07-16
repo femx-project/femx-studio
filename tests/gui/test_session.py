@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import numpy as np
 import pytest
 from PySide6.QtTest import QSignalSpy
 from vtk import vtkPLYWriter, vtkSTLWriter
@@ -199,6 +200,98 @@ def test_applies_caps_and_undoes_plane_cut(tmp_path: Path) -> None:
     assert session.validation.is_valid_for_meshing
     assert surface_spy.count() == 3
     assert undo_spy.at(1) == [False]
+
+
+def test_undoes_multiple_plane_cuts_in_reverse_order(tmp_path: Path) -> None:
+    path = tmp_path / "vessel.stl"
+    _write_stl(path)
+    session = StudioSession()
+    original = session.load_surface(path, "mm")
+    undo_spy = QSignalSpy(session.cut_undo_available_changed)
+
+    first_cut = session.apply_plane_cut(
+        origin=(0.0, 0.0, 1.0),
+        normal=(0.0, 0.0, 1.0),
+    ).surface
+    second_cut = session.apply_plane_cut(
+        origin=(0.0, 0.0, 1.5),
+        normal=(0.0, 0.0, 1.0),
+    ).surface
+
+    assert session.surface is second_cut
+    assert undo_spy.at(0) == [True]
+    assert undo_spy.at(1) == [True]
+
+    assert session.undo_plane_cut() is first_cut
+    assert session.surface is first_cut
+    assert undo_spy.at(2) == [True]
+
+    assert session.undo_plane_cut() is original
+    assert session.surface is original
+    assert undo_spy.at(3) == [False]
+
+    with pytest.raises(RuntimeError, match="no plane cut"):
+        session.undo_plane_cut()
+
+
+def test_saves_and_restores_an_edited_project_without_the_source_file(
+    tmp_path: Path,
+) -> None:
+    source_path = tmp_path / "vessel.stl"
+    project_path = tmp_path / "vessel.femxstudio"
+    _write_stl(source_path)
+    session = StudioSession()
+    session.load_surface(source_path, "cm")
+    cut = session.apply_plane_cut(
+        origin=(0.0, 0.0, 1.0),
+        normal=(0.0, 0.0, 1.0),
+    )
+    session.update_boundary(0, "vessel_wall", BoundaryType.WALL)
+    saved_points = cut.surface.points().copy()
+    dirty_spy = QSignalSpy(session.dirty_changed)
+
+    saved_path = session.save_project(project_path)
+
+    assert saved_path == project_path.resolve()
+    assert session.project_path == project_path.resolve()
+    assert not session.is_dirty
+    assert dirty_spy.at(0) == [False]
+
+    source_path.unlink()
+    restored_session = StudioSession()
+    restored = restored_session.load_project(project_path)
+
+    assert restored_session.project_path == project_path.resolve()
+    assert restored_session.source_path == source_path.resolve()
+    assert not restored_session.is_dirty
+    assert restored.length_unit == "cm"
+    assert restored.boundaries[0].name == "vessel_wall"
+    np.testing.assert_allclose(restored.points(), saved_points)
+    assert len(restored_session.openings) == 1
+
+    capped = restored_session.cap_detected_openings()
+    created_id = capped.created_boundary_ids[0]
+    assert capped.surface.boundaries[created_id].source is BoundarySource.CUT
+
+
+def test_project_save_records_undetected_original_openings(tmp_path: Path) -> None:
+    source_path = tmp_path / "open-vessel.stl"
+    project_path = tmp_path / "open-vessel.femxstudio"
+    _write_open_stl(source_path)
+    session = StudioSession()
+    session.load_surface(source_path)
+
+    session.save_project(project_path)
+    restored_session = StudioSession()
+    restored_session.load_project(project_path)
+
+    assert len(restored_session.openings) == 2
+    capped = restored_session.cap_detected_openings()
+    assert all(
+        capped.surface.boundaries[boundary_id].source
+        is BoundarySource.ORIGINAL_OPENING
+        for boundary_id in capped.created_boundary_ids
+    )
 
 
 def test_preserves_original_opening_source_across_plane_cut(

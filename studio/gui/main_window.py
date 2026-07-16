@@ -9,6 +9,7 @@ from PySide6.QtGui import (
     QAction,
     QActionGroup,
     QColor,
+    QCloseEvent,
     QCursor,
     QGuiApplication,
     QIcon,
@@ -73,6 +74,7 @@ from studio.gui.window_frame import (
 )
 from studio.meshing import GmshMeshSummary
 from studio.model import SurfaceModel
+from studio.project import PROJECT_EXTENSION
 
 
 _PAGE_ROLE = int(Qt.ItemDataRole.UserRole)
@@ -307,6 +309,7 @@ class MainWindow(QMainWindow):
         self._build_actions()
         self.set_theme(self.current_theme, emit_change=False)
         self._connect_session()
+        self._update_document_title()
         self._show_status_message("Ready")
         self.statusBar().setSizeGripEnabled(False)
         self.statusBar().setVisible(False)
@@ -721,6 +724,31 @@ class MainWindow(QMainWindow):
             self.volume_mesh_item.removeChild(self.volume_mesh_output_item)
             self.volume_mesh_output_item = None
         self.project_tree.setCurrentItem(self.source_surface_item)
+        self._update_document_title()
+
+    def _update_project_path(self,
+                             project_path: object
+        ) -> None:
+        """Use the saved project name as the project hierarchy root."""
+
+        if isinstance(project_path, Path):
+            self.project_root_item.setText(0, project_path.stem)
+            self.project_root_item.setToolTip(0, str(project_path))
+        else:
+            self.project_root_item.setToolTip(0, "")
+        self._update_document_title()
+
+    def _update_document_title(self,
+                               *_args: object
+        ) -> None:
+        """Show the active document and an asterisk for unsaved changes."""
+
+        document_path = self.session.project_path or self.session.source_path
+        if document_path is None:
+            self.setWindowTitle("femx-studio")
+            return
+        marker = "*" if self.session.is_dirty else ""
+        self.setWindowTitle(f"{document_path.name}{marker} — femx-studio")
 
     def _update_project_surface(self,
                                 surface: SurfaceModel
@@ -790,6 +818,27 @@ class MainWindow(QMainWindow):
         self.open_action.setShortcut(QKeySequence.StandardKey.Open)
         self.open_action.triggered.connect(self._choose_surface)
 
+        self.open_project_action = QAction("Open Project…", self)
+        self.open_project_action.setObjectName("openProjectAction")
+        self.open_project_action.setShortcut(QKeySequence("Ctrl+Shift+O"))
+        self.open_project_action.triggered.connect(self._choose_project)
+
+        self.save_project_action = QAction("Save Project", self)
+        self.save_project_action.setObjectName("saveProjectAction")
+        self.save_project_action.setShortcut(QKeySequence.StandardKey.Save)
+        self.save_project_action.setEnabled(False)
+        self.save_project_action.triggered.connect(
+            lambda _checked=False: self.save_project()
+        )
+
+        self.save_project_as_action = QAction("Save Project As…", self)
+        self.save_project_as_action.setObjectName("saveProjectAsAction")
+        self.save_project_as_action.setShortcut(QKeySequence.StandardKey.SaveAs)
+        self.save_project_as_action.setEnabled(False)
+        self.save_project_as_action.triggered.connect(
+            lambda _checked=False: self.save_project_as()
+        )
+
         self.fit_action = QAction("Fit", self)
         self.fit_action.setObjectName("fitViewAction")
         self.fit_action.setEnabled(False)
@@ -815,6 +864,10 @@ class MainWindow(QMainWindow):
 
         file_menu = self.app_menu_bar.addMenu("File")
         file_menu.addAction(self.open_action)
+        file_menu.addAction(self.open_project_action)
+        file_menu.addSeparator()
+        file_menu.addAction(self.save_project_action)
+        file_menu.addAction(self.save_project_as_action)
         file_menu.addSeparator()
         file_menu.addAction(exit_action)
 
@@ -901,9 +954,17 @@ class MainWindow(QMainWindow):
         self.session.source_changed.connect(self.import_panel.set_source_path)
         self.session.source_changed.connect(self.meshing_panel.set_source_path)
         self.session.source_changed.connect(self._update_project_source)
+        self.session.project_path_changed.connect(self._update_project_path)
+        self.session.dirty_changed.connect(self._update_document_title)
         self.session.surface_changed.connect(self.vtk_view.set_surface)
         self.session.surface_changed.connect(self._update_project_surface)
         self.session.surface_changed.connect(lambda _surface: self.fit_action.setEnabled(True))
+        self.session.surface_changed.connect(
+            lambda _surface: self.save_project_action.setEnabled(True)
+        )
+        self.session.surface_changed.connect(
+            lambda _surface: self.save_project_as_action.setEnabled(True)
+        )
         self.session.surface_changed.connect(self.openings_panel.set_surface_available)
         self.session.surface_changed.connect(self.cut_panel.set_surface_available)
         self.session.surface_changed.connect(self.boundary_panel.set_surface)
@@ -944,6 +1005,8 @@ class MainWindow(QMainWindow):
         self.undo_cut_action.setEnabled(available and not self.vtk_view.cut_active)
 
     def _choose_surface(self) -> None:
+        if not self._confirm_discard_changes("opening another surface"):
+            return
         dialog = QFileDialog(
             self,
             "Open surface",
@@ -963,6 +1026,74 @@ class MainWindow(QMainWindow):
         if path:
             self.import_panel.set_source_path(path)
             self.load_surface(path, self.import_panel.length_unit)
+
+    def _choose_project(self) -> None:
+        """Choose and restore an existing femx-studio project archive."""
+
+        if not self._confirm_discard_changes("opening another project"):
+            return
+        dialog = QFileDialog(
+            self,
+            "Open project",
+            "",
+            f"femx-studio projects (*{PROJECT_EXTENSION});;All files (*)",
+        )
+        dialog.setFileMode(QFileDialog.FileMode.ExistingFile)
+        dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptOpen)
+        _configure_file_dialog(dialog)
+        accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        selected_files = dialog.selectedFiles() if accepted else []
+        dialog.deleteLater()
+        if accepted and selected_files:
+            self.open_project(selected_files[0])
+
+    def _choose_project_save_path(self) -> Path | None:
+        """Return a project destination selected with the styled save dialog."""
+
+        initial_path = self.session.project_path
+        if initial_path is None:
+            base = self.session.source_path
+            initial_path = (
+                base.with_suffix(PROJECT_EXTENSION)
+                if base is not None
+                else Path(f"Untitled{PROJECT_EXTENSION}")
+            )
+        dialog = QFileDialog(
+            self,
+            "Save project",
+            str(initial_path),
+            f"femx-studio projects (*{PROJECT_EXTENSION});;All files (*)",
+        )
+        dialog.setFileMode(QFileDialog.FileMode.AnyFile)
+        dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
+        _configure_file_dialog(dialog)
+        accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        selected_files = dialog.selectedFiles() if accepted else []
+        dialog.deleteLater()
+        if not accepted or not selected_files:
+            return None
+        path = Path(selected_files[0]).expanduser()
+        return path if path.suffix else path.with_suffix(PROJECT_EXTENSION)
+
+    def _confirm_discard_changes(self,
+                                 pending_action: str
+        ) -> bool:
+        """Offer to save a dirty session before replacing or closing it."""
+
+        if not self.session.is_dirty:
+            return True
+        choice = QMessageBox.warning(
+            self,
+            "Unsaved project",
+            f"Save changes before {pending_action}?",
+            QMessageBox.StandardButton.Save
+            | QMessageBox.StandardButton.Discard
+            | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Save,
+        )
+        if choice == QMessageBox.StandardButton.Save:
+            return self.save_project()
+        return choice == QMessageBox.StandardButton.Discard
 
     def changeEvent(self,
                     event: QEvent
@@ -1020,6 +1151,48 @@ class MainWindow(QMainWindow):
         """Backward-compatible alias for :meth:`load_surface`."""
 
         return self.load_surface(path, length_unit)
+
+    def save_project(self,
+                     path: str | Path | None = None
+        ) -> bool:
+        """Save to the active project path, prompting when none exists."""
+
+        target = Path(path).expanduser() if path is not None else self.session.project_path
+        if target is None:
+            target = self._choose_project_save_path()
+        if target is None:
+            return False
+        if not target.suffix:
+            target = target.with_suffix(PROJECT_EXTENSION)
+        try:
+            self.session.save_project(target)
+        except Exception as error:
+            self._show_status_message("Project save failed")
+            QMessageBox.critical(self, "Could not save project", str(error))
+            return False
+        return True
+
+    def save_project_as(self) -> bool:
+        """Prompt for a new project path and save the active session there."""
+
+        target = self._choose_project_save_path()
+        return self.save_project(target) if target is not None else False
+
+    def open_project(self,
+                     path: str | Path
+        ) -> bool:
+        """Restore a project and report format or I/O errors in the GUI."""
+
+        if self.vtk_view.cut_active:
+            self.vtk_view.cancel_plane_cut()
+            self._set_cut_task_active(False)
+        try:
+            self.session.load_project(path)
+        except Exception as error:
+            self._show_status_message("Project open failed")
+            QMessageBox.critical(self, "Could not open project", str(error))
+            return False
+        return True
 
     def detect_openings(self) -> bool:
         """Detect opening loops and report processing errors in the GUI."""
@@ -1187,3 +1360,11 @@ class MainWindow(QMainWindow):
         finally:
             self.meshing_panel.set_busy(False)
         return True
+
+    def closeEvent(self,
+                   event: QCloseEvent
+        ) -> None:  # noqa: N802
+        if self.isVisible() and not self._confirm_discard_changes("closing"):
+            event.ignore()
+            return
+        super().closeEvent(event)

@@ -12,6 +12,8 @@ from studio.meshing import (
     generate_mesh as _generate_mesh,
 )
 from studio.model import Boundary, BoundarySource, BoundaryType, SurfaceModel
+from studio.project import load_project as _load_project
+from studio.project import save_project as _save_project
 from studio.processing import (
     CapResult,
     OpeningLoop,
@@ -31,6 +33,11 @@ from studio.processing import (
 
 
 OpeningSignature = tuple[tuple[float, float, float], ...]
+CutUndoState = tuple[
+    SurfaceModel,
+    tuple[OpeningLoop, ...],
+    tuple[BoundarySource, ...],
+]
 
 
 def _opening_signature(surface: SurfaceModel,
@@ -109,6 +116,8 @@ class StudioSession(QObject):
     validation_changed = Signal(object)
     openings_changed = Signal(object)
     boundaries_changed = Signal(object)
+    project_path_changed = Signal(object)
+    dirty_changed = Signal(bool)
     cut_undo_available_changed = Signal(bool)
     remesh_undo_available_changed = Signal(bool)
     surface_remeshed = Signal(object)
@@ -120,17 +129,47 @@ class StudioSession(QObject):
         ) -> None:
         super().__init__(parent)
         self.source_path: Path | None = None
+        self.project_path: Path | None = None
+        self.is_dirty = False
         self.surface: SurfaceModel | None = None
         self.summary: SurfaceSummary | None = None
         self.validation: SurfaceValidationReport | None = None
         self.openings: tuple[OpeningLoop, ...] = ()
         self._opening_sources: tuple[BoundarySource, ...] = ()
-        self._surface_before_cut: SurfaceModel | None = None
-        self._openings_before_cut: tuple[OpeningLoop, ...] = ()
-        self._opening_sources_before_cut: tuple[BoundarySource, ...] = ()
+        self._cut_undo_stack: list[CutUndoState] = []
         self._surface_before_remesh: SurfaceModel | None = None
         self._openings_before_remesh: tuple[OpeningLoop, ...] = ()
         self._opening_sources_before_remesh: tuple[BoundarySource, ...] = ()
+
+    def _set_dirty(self,
+                   dirty: bool
+        ) -> None:
+        dirty = bool(dirty)
+        if dirty == self.is_dirty:
+            return
+        self.is_dirty = dirty
+        self.dirty_changed.emit(dirty)
+
+    def _opening_sources_for_project(self) -> tuple[BoundarySource, ...]:
+        """Return provenance for every geometric opening in the saved surface."""
+
+        if self.surface is None:
+            return ()
+        known_sources = {
+            _opening_signature(self.surface, opening): source
+            for opening, source in zip(
+                self.openings,
+                self._opening_sources,
+                strict=True,
+            )
+        }
+        return tuple(
+            known_sources.get(
+                _opening_signature(self.surface, opening),
+                BoundarySource.ORIGINAL_OPENING,
+            )
+            for opening in detect_openings(self.surface)
+        )
 
     def _clear_remesh_undo(self) -> None:
         had_undo = self._surface_before_remesh is not None
@@ -164,25 +203,26 @@ class StudioSession(QObject):
         validation = validate_surface(surface)
 
         self.source_path = source_path
+        self.project_path = None
         self.surface = surface
         self.summary = summary
         self.validation = validation
         self.openings = ()
         self._opening_sources = ()
-        self._surface_before_cut = None
-        self._openings_before_cut = ()
-        self._opening_sources_before_cut = ()
+        self._cut_undo_stack.clear()
         self._surface_before_remesh = None
         self._openings_before_remesh = ()
         self._opening_sources_before_remesh = ()
 
         self.source_changed.emit(str(source_path))
+        self.project_path_changed.emit(None)
         self.surface_changed.emit(surface)
         self.summary_changed.emit(summary)
         self.validation_changed.emit(validation)
         self.openings_changed.emit(self.openings)
         self.cut_undo_available_changed.emit(False)
         self.remesh_undo_available_changed.emit(False)
+        self._set_dirty(True)
         self.status_message.emit(
             f"Loaded {source_path.name}: {summary.num_triangles:,} triangles"
         )
@@ -202,7 +242,7 @@ class StudioSession(QObject):
                         *,
                         keep_positive: bool = True
         ) -> PlaneCutResult:
-        """Apply a plane cut and retain one previous surface for undo."""
+        """Apply a plane cut and append the previous state to undo history."""
 
         if self.surface is None:
             raise RuntimeError("load a surface before cutting")
@@ -230,9 +270,9 @@ class StudioSession(QObject):
         )
         summary = summarize_surface(result.surface)
 
-        self._surface_before_cut = previous_surface
-        self._openings_before_cut = self.openings
-        self._opening_sources_before_cut = self._opening_sources
+        self._cut_undo_stack.append(
+            (previous_surface, self.openings, self._opening_sources)
+        )
         self.surface = result.surface
         self.summary = summary
         self.validation = result.validation
@@ -251,6 +291,7 @@ class StudioSession(QObject):
         self.validation_changed.emit(result.validation)
         self.openings_changed.emit(self.openings)
         self.cut_undo_available_changed.emit(True)
+        self._set_dirty(True)
         fragments = (
             f"; discarded {result.num_discarded_components} disconnected fragment(s)"
             if result.num_discarded_components
@@ -268,30 +309,28 @@ class StudioSession(QObject):
         return result
 
     def undo_plane_cut(self) -> SurfaceModel:
-        """Restore the surface that existed immediately before the last cut."""
+        """Restore the state before the last cut while retaining older history."""
 
-        if self._surface_before_cut is None:
+        if not self._cut_undo_stack:
             raise RuntimeError("no plane cut is available to undo")
 
-        surface = self._surface_before_cut
+        surface, openings, opening_sources = self._cut_undo_stack.pop()
         summary = summarize_surface(surface)
         validation = validate_surface(surface)
 
         self.surface = surface
         self.summary = summary
         self.validation = validation
-        self.openings = self._openings_before_cut
-        self._opening_sources = self._opening_sources_before_cut
-        self._surface_before_cut = None
-        self._openings_before_cut = ()
-        self._opening_sources_before_cut = ()
+        self.openings = openings
+        self._opening_sources = opening_sources
         self._clear_remesh_undo()
 
         self.surface_changed.emit(surface)
         self.summary_changed.emit(summary)
         self.validation_changed.emit(validation)
         self.openings_changed.emit(self.openings)
-        self.cut_undo_available_changed.emit(False)
+        self.cut_undo_available_changed.emit(bool(self._cut_undo_stack))
+        self._set_dirty(True)
         self.status_message.emit("Undid the last plane cut")
         return surface
 
@@ -353,6 +392,7 @@ class StudioSession(QObject):
         self.summary_changed.emit(summary)
         self.validation_changed.emit(result.validation)
         self.openings_changed.emit(self.openings)
+        self._set_dirty(True)
         self.status_message.emit(
             f"Created {len(result.created_boundary_ids)} cap boundary(ies)"
         )
@@ -411,6 +451,7 @@ class StudioSession(QObject):
         self.openings_changed.emit(output_openings)
         self.remesh_undo_available_changed.emit(True)
         self.surface_remeshed.emit(result)
+        self._set_dirty(True)
         self.status_message.emit(
             f"Remeshed surface: {result.input_num_triangles:,} → "
             f"{result.output_num_triangles:,} triangles at "
@@ -444,6 +485,7 @@ class StudioSession(QObject):
         self.validation_changed.emit(validation)
         self.openings_changed.emit(openings)
         self.remesh_undo_available_changed.emit(False)
+        self._set_dirty(True)
         self.status_message.emit("Undid the last surface remesh")
         return surface
 
@@ -478,10 +520,71 @@ class StudioSession(QObject):
 
         self.surface = surface
         self.boundaries_changed.emit(surface)
+        self._set_dirty(True)
         self.status_message.emit(
             f"Updated boundary {boundary_id}: {updated.name} ({updated.kind.value})"
         )
         return updated
+
+    def save_project(self,
+                     path: str | Path
+        ) -> Path:
+        """Persist the current edited surface and mark the session clean."""
+
+        if self.surface is None:
+            raise RuntimeError("load a surface before saving a project")
+        project_path = _save_project(
+            path,
+            self.surface,
+            self.source_path,
+            self._opening_sources_for_project(),
+        )
+        self.project_path = project_path
+        self.project_path_changed.emit(project_path)
+        self._set_dirty(False)
+        self.status_message.emit(f"Saved project to {project_path}")
+        return project_path
+
+    def load_project(self,
+                     path: str | Path
+        ) -> SurfaceModel:
+        """Restore a saved project as a complete, clean session transition."""
+
+        project_path = Path(path).expanduser().resolve()
+        project = _load_project(project_path)
+        surface = project.surface
+        summary = summarize_surface(surface)
+        validation = validate_surface(surface)
+        openings = detect_openings(surface)
+        if len(openings) != len(project.opening_sources):
+            raise ValueError(
+                "project opening metadata does not match the saved surface"
+            )
+
+        self.source_path = project.source_path
+        self.project_path = project_path
+        self.surface = surface
+        self.summary = summary
+        self.validation = validation
+        self.openings = openings
+        self._opening_sources = project.opening_sources
+        self._cut_undo_stack.clear()
+        self._surface_before_remesh = None
+        self._openings_before_remesh = ()
+        self._opening_sources_before_remesh = ()
+
+        display_path = project.source_path or project_path
+        self.source_changed.emit(str(display_path))
+        self.project_path_changed.emit(project_path)
+        self.surface_changed.emit(surface)
+        self.summary_changed.emit(summary)
+        self.validation_changed.emit(validation)
+        self.openings_changed.emit(openings)
+        self.cut_undo_available_changed.emit(False)
+        self.remesh_undo_available_changed.emit(False)
+        self._set_dirty(False)
+        self.status_message.emit(f"Opened project {project_path.name}")
+        return surface
 
     def generate_volume_mesh(self,
                              output_path: str | Path,

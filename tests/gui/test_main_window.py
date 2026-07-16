@@ -23,7 +23,7 @@ from studio.gui import MainWindow, VtkSurfaceView
 from studio.gui.main_window import _configure_file_dialog
 from studio.gui.panels import BoundaryPanel
 from studio.gui.theme import StudioTheme, apply_theme, viewer_colors_for
-from studio.model import BoundarySource
+from studio.model import BoundarySource, BoundaryType
 from tests.helpers import capped_cylinder_surface, open_cylinder_surface
 
 
@@ -96,6 +96,42 @@ def test_main_window_loads_ply(qtbot,
     assert window.vtk_view.surface is window.session.surface
     assert window.import_panel.path_edit.text() == str(path.resolve())
     assert window.validation_panel.status_value.text() == "Ready for volume meshing"
+
+
+def test_main_window_saves_and_reopens_an_edited_project(qtbot,
+                                                          tmp_path: Path
+    ) -> None:
+    source_path = tmp_path / "vessel.stl"
+    project_path = tmp_path / "case.femxstudio"
+    _write_stl(source_path)
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    assert not window.save_project_action.isEnabled()
+    assert not window.save_project_as_action.isEnabled()
+    assert window.load_surface(str(source_path), "mm")
+    assert window.save_project_action.isEnabled()
+    assert window.save_project_as_action.isEnabled()
+    assert window.windowTitle() == "vessel.stl* — femx-studio"
+    assert window.update_boundary(0, "vessel_wall", BoundaryType.WALL.value)
+    assert window.save_project(project_path)
+
+    assert project_path.is_file()
+    assert window.windowTitle() == "case.femxstudio — femx-studio"
+    assert window.project_root_item.text(0) == "case"
+    assert not window.session.is_dirty
+
+    source_path.unlink()
+    restored_window = MainWindow()
+    qtbot.addWidget(restored_window)
+    assert restored_window.open_project(project_path)
+
+    assert restored_window.windowTitle() == "case.femxstudio — femx-studio"
+    assert restored_window.project_root_item.text(0) == "case"
+    assert restored_window.session.surface is not None
+    assert restored_window.session.surface.boundaries[0].name == "vessel_wall"
+    assert restored_window.save_project_action.isEnabled()
+    assert not restored_window.session.is_dirty
 
 
 def test_main_window_uses_black_client_title_bar(qtbot) -> None:
@@ -768,6 +804,12 @@ def test_plane_cut_workflow_applies_caps_and_undoes(qtbot,
     assert window.workspace_tabs.isEnabled()
     assert window.undo_cut_action.isEnabled()
 
+    first_cut_surface = window.session.surface
+    assert window.start_plane_cut()
+    assert window.apply_plane_cut()
+    assert window.session.surface is not first_cut_surface
+    assert window.undo_cut_action.isEnabled()
+
     assert window.cap_openings()
     created_id = max(window.session.surface.boundaries)
     assert window.session.surface.boundaries[created_id].source is BoundarySource.CUT
@@ -775,6 +817,10 @@ def test_plane_cut_workflow_applies_caps_and_undoes(qtbot,
         (0.90, 0.55, 0.55)
     )
     assert window.validation_panel.status_value.text() == "Ready for volume meshing"
+
+    window.undo_cut_action.trigger()
+    assert window.session.surface is first_cut_surface
+    assert window.undo_cut_action.isEnabled()
 
     window.undo_cut_action.trigger()
     assert window.session.surface is original
