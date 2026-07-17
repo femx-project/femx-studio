@@ -1,8 +1,7 @@
-"""Plane cut, cap generation, Gmsh generation and femx readback."""
+"""Plane cutting, capping, remeshing, and Gmsh volume-mesh generation."""
 
 from pathlib import Path
 
-from studio.integration import validate_femx_mesh
 from studio.meshing import MeshOptions, generate_mesh
 from studio.model import BoundarySource
 from studio.processing import (
@@ -14,7 +13,7 @@ from studio.processing import (
 from tests.helpers import capped_cylinder_surface
 
 
-def test_plane_cut_surface_can_be_capped_meshed_and_loaded_by_femx(
+def test_plane_cut_surface_can_be_capped_remeshed_and_volume_meshed(
     tmp_path: Path,
 ) -> None:
     cut = cut_surface_with_plane(
@@ -37,12 +36,8 @@ def test_plane_cut_surface_can_be_capped_meshed_and_loaded_by_femx(
         output_path,
         MeshOptions(target_size=0.4),
     )
-    loaded = validate_femx_mesh(output_path, ("wall", "inlet", "outlet"))
-
     assert len(openings) == 1
     assert capped.validation.is_valid_for_meshing
     assert remeshed.validation.is_valid_for_meshing
     assert set(remeshed.surface.boundary_ids()) == set(capped.surface.boundary_ids())
     assert set(generated.boundary_element_counts) == {"wall", "inlet", "outlet"}
-    assert loaded.num_nodes == generated.num_nodes
-    assert loaded.num_elements == generated.num_tetrahedra

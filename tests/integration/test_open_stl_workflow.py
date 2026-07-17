@@ -1,16 +1,15 @@
-"""STL import, opening capping, Gmsh generation and femx readback."""
+"""STL import, opening capping, and Gmsh volume-mesh generation."""
 
 from pathlib import Path
 
 from vtk import vtkSTLWriter
 
-from studio.integration import validate_femx_mesh
 from studio.meshing import MeshOptions, generate_mesh
 from studio.processing import cap_openings, load_stl
 from tests.helpers import open_cylinder_surface
 
 
-def test_open_stl_can_be_capped_meshed_and_loaded_by_femx(tmp_path: Path) -> None:
+def test_open_stl_can_be_capped_and_meshed(tmp_path: Path) -> None:
     input_path = tmp_path / "open-cylinder.stl"
     writer = vtkSTLWriter()
     writer.SetFileName(str(input_path))
@@ -26,8 +25,6 @@ def test_open_stl_can_be_capped_meshed_and_loaded_by_femx(tmp_path: Path) -> Non
         output_path,
         MeshOptions(target_size=0.4),
     )
-    loaded = validate_femx_mesh(output_path, ("wall", "inlet", "outlet"))
-
     assert capped.validation.is_valid_for_meshing
     assert generated.boundary_element_counts == {
         "wall": 48,
@@ -36,4 +33,3 @@ def test_open_stl_can_be_capped_meshed_and_loaded_by_femx(tmp_path: Path) -> Non
     }
     assert generated.boundary_element_counts["inlet"] > 22
     assert generated.boundary_element_counts["outlet"] > 22
-    assert loaded.boundary_element_counts == generated.boundary_element_counts

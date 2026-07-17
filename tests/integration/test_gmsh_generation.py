@@ -1,13 +1,12 @@
-"""Vertical slice from a labeled VTK surface to femx mesh loading."""
+"""Vertical slice from a labeled VTK surface to a Gmsh volume mesh."""
 
 from pathlib import Path
 
-from studio.integration import validate_femx_mesh
 from studio.meshing import MeshOptions, generate_mesh
 from tests.helpers import capped_cylinder_surface
 
 
-def test_generates_labeled_tetrahedral_mesh_readable_by_femx(
+def test_generates_labeled_tetrahedral_mesh(
     tmp_path: Path,
 ) -> None:
     surface = capped_cylinder_surface(resolution=24)
@@ -33,11 +32,3 @@ def test_generates_labeled_tetrahedral_mesh_readable_by_femx(
     header = output.read_text(encoding="utf-8").splitlines()[:12]
     assert header[:3] == ["$MeshFormat", "4.1 0 8", "$EndMeshFormat"]
     assert "$PhysicalNames" in header
-
-    loaded = validate_femx_mesh(output, ("wall", "inlet", "outlet"))
-
-    assert loaded.dimension == 3
-    assert loaded.num_nodes == generated.num_nodes
-    assert loaded.num_elements == generated.num_tetrahedra
-    assert loaded.boundary_element_counts == generated.boundary_element_counts
-    assert (3, 1, "fluid") in loaded.physical_names

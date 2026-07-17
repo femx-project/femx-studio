@@ -1,6 +1,6 @@
 # femx-studio
 
-Desktop GUI for femx surface preprocessing and mesh generation.
+Desktop GUI for surface preprocessing and mesh generation.
 
 ## Development setup
 
@@ -20,5 +20,4 @@ python -m pip install --no-deps -e .
 femx-studio
 ```
 
-Run the test suite with `pytest` in the same environment. The femx integration
-tests require the femx Python package to be installed separately.
+Run the test suite with `pytest` in the same environment.
