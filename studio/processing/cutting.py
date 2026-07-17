@@ -32,9 +32,7 @@ class PlaneCutResult:
     num_discarded_degenerate_triangles: int
 
 
-def _vector3(values: Iterable[float],
-             name: str
-    ) -> np.ndarray:
+def _vector3(values: Iterable[float], name: str) -> np.ndarray:
     vector = np.asarray(tuple(values), dtype=float)
     if vector.shape != (3,) or not np.all(np.isfinite(vector)):
         raise SurfaceCutError(f"{name} must contain three finite values")
@@ -43,8 +41,7 @@ def _vector3(values: Iterable[float],
 
 def _make_poly_data(points: np.ndarray,
                     triangles: np.ndarray,
-                    labels: np.ndarray
-    ) -> vtkPolyData:
+                    labels: np.ndarray) -> vtkPolyData:
     vtk_points = vtkPoints()
     vtk_points.SetData(numpy_to_vtk(points, deep=True))
 
@@ -81,9 +78,7 @@ def _triangle_regions(triangles: np.ndarray) -> tuple[np.ndarray, ...]:
             cell_id = following
         return root
 
-    def union(first: int,
-              second: int
-        ) -> None:
+    def union(first: int, second: int) -> None:
         first_root = find(first)
         second_root = find(second)
         if first_root != second_root:
@@ -111,8 +106,7 @@ def cut_surface_with_plane(surface: SurfaceModel,
                            normal: Iterable[float],
                            *,
                            keep_positive: bool = True,
-                           keep_largest_component: bool = True
-    ) -> PlaneCutResult:
+                           keep_largest_component: bool = True) -> PlaneCutResult:
     """Keep one side of a plane and leave the cut section open.
 
     Existing triangles retain their boundary IDs. Intersections on shared mesh
@@ -168,9 +162,7 @@ def cut_surface_with_plane(surface: SurfaceModel,
     output_triangles: list[tuple[int, int, int]] = []
     output_labels: list[int] = []
 
-    def intersection(first: int,
-                     second: int
-        ) -> int:
+    def intersection(first: int, second: int) -> int:
         first_distance = float(signed_distances[first])
         second_distance = float(signed_distances[second])
         if abs(first_distance) <= tolerance:
@@ -230,9 +222,7 @@ def cut_surface_with_plane(surface: SurfaceModel,
         else:
             triangulations = ((tuple(deduplicated),),)
 
-        def minimum_double_area(
-            candidate: tuple[tuple[int, int, int], ...],
-        ) -> float:
+        def minimum_double_area(candidate: tuple[tuple[int, int, int], ...]) -> float:
             return min(
                 float(
                     np.linalg.norm(

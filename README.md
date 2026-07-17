@@ -20,4 +20,9 @@ python -m pip install --no-deps -e .
 femx-studio
 ```
 
-Run the test suite with `pytest` in the same environment.
+Lint the Python sources and run the test suite in the same environment:
+
+```bash
+ruff check studio tests
+pytest
+```
