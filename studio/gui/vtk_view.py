@@ -8,7 +8,12 @@ from PySide6.QtCore import QTimer, Qt
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 from vtkmodules.qt.QVTKRenderWindowInteractor import QVTKRenderWindowInteractor
 from vtkmodules.vtkCommonCore import vtkCommand, vtkObjectFactory, vtkUnsignedCharArray
-from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkPlane, vtkPolyData
+from vtkmodules.vtkCommonDataModel import (
+    vtkCellArray,
+    vtkDataSet,
+    vtkPlane,
+    vtkPolyData,
+)
 from vtkmodules.vtkFiltersCore import (
     vtkClipPolyData,
     vtkExtractEdges,
@@ -19,7 +24,12 @@ from vtkmodules.vtkInteractionWidgets import (
     vtkImplicitPlaneRepresentation,
     vtkImplicitPlaneWidget2,
 )
-from vtkmodules.vtkRenderingCore import vtkActor, vtkPolyDataMapper, vtkRenderer
+from vtkmodules.vtkRenderingCore import (
+    vtkActor,
+    vtkDataSetMapper,
+    vtkPolyDataMapper,
+    vtkRenderer,
+)
 
 # Register the OpenGL backend and the standard mouse interaction style.
 import vtkmodules.vtkInteractionStyle  # noqa: F401
@@ -32,6 +42,7 @@ from studio.processing import OpeningLoop
 
 
 _COLOR_ARRAY_NAME = "boundary_color"
+_LENGTH_UNIT_DISPLAY_SCALES = {"mm": 1.0e3, "cm": 1.0e2, "m": 1.0}
 
 # vtkImplicitPlaneRepresentation internally creates vtkCutter instances. The
 # Viskores override bundled with the current conda VTK supports only float32
@@ -95,6 +106,16 @@ class VtkSurfaceView(QWidget):
         self.actor.SetVisibility(False)
         self.renderer.AddActor(self.actor)
 
+        self.flow_mapper = vtkDataSetMapper()
+        self.flow_mapper.SetScalarModeToUsePointFieldData()
+        self.flow_mapper.SelectColorArray("velocity")
+        self.flow_mapper.SetColorModeToMapScalars()
+        self.flow_mapper.ScalarVisibilityOn()
+        self.flow_actor = vtkActor()
+        self.flow_actor.SetMapper(self.flow_mapper)
+        self.flow_actor.SetVisibility(False)
+        self.renderer.AddActor(self.flow_actor)
+
         self.openings_mapper = vtkPolyDataMapper()
         self.openings_actor = vtkActor()
         self.openings_actor.SetMapper(self.openings_mapper)
@@ -126,6 +147,7 @@ class VtkSurfaceView(QWidget):
         self.renderer.AddActor(self.selection_actor)
 
         self.surface: SurfaceModel | None = None
+        self.flow_data: vtkDataSet | None = None
         self.display_poly_data: vtkPolyData | None = None
         self.openings: tuple[OpeningLoop, ...] = ()
         self.openings_poly_data: vtkPolyData | None = None
@@ -183,9 +205,39 @@ class VtkSurfaceView(QWidget):
         if self.cut_active:
             self.cancel_plane_cut()
         self._set_colored_surface(surface)
+        self.flow_data = None
+        self.flow_actor.SetVisibility(False)
         self.actor.SetVisibility(True)
         self.set_selected_boundary(None)
         self.set_openings(())
+        self.fit_to_view()
+
+    def set_flow_result(self,
+                        flow: vtkDataSet,
+                        display_length_unit: str
+        ) -> None:
+        """Show a final CFD state colored by velocity magnitude."""
+
+        if not isinstance(flow, vtkDataSet) or flow.GetNumberOfPoints() == 0:
+            raise ValueError("CFD flow must be a nonempty VTK data set")
+        velocity = flow.GetPointData().GetArray("velocity")
+        if velocity is None or velocity.GetNumberOfComponents() < 2:
+            raise ValueError("CFD flow is missing the nodal velocity field")
+        try:
+            display_scale = _LENGTH_UNIT_DISPLAY_SCALES[display_length_unit]
+        except KeyError as error:
+            raise ValueError(
+                f"unsupported display length unit: {display_length_unit}"
+            ) from error
+
+        self.flow_data = flow
+        self.flow_mapper.SetInputData(flow)
+        self.flow_mapper.SetScalarRange(*velocity.GetRange(-1))
+        self.flow_actor.SetScale(display_scale)
+        self.flow_actor.SetVisibility(True)
+        self.actor.SetVisibility(False)
+        self.openings_actor.SetVisibility(False)
+        self.selection_actor.SetVisibility(False)
         self.fit_to_view()
 
     def update_boundary_metadata(self,

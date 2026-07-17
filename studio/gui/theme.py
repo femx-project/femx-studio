@@ -209,6 +209,7 @@ QWidget#validationPanel,
 QWidget#cutPanel,
 QWidget#openingsPanel,
 QWidget#boundaryPanel,
+QWidget#cfdPanel,
 QWidget#meshDisplayPanel,
 QWidget#remeshPanel,
 QWidget#meshingPanel {

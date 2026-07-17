@@ -177,11 +177,11 @@ def test_main_window_uses_black_client_title_bar(qtbot) -> None:
     assert window.main_splitter.widget(1) is window.vtk_view
     assert window.main_splitter.widget(2) is window.properties_pane
     assert window.centralWidget().objectName() == "workspace"
-    assert window.workspace_tabs.count() == 2
+    assert window.workspace_tabs.count() == 3
     assert [
         window.workspace_tabs.tabText(index)
         for index in range(window.workspace_tabs.count())
-    ] == ["Model", "Mesh"]
+    ] == ["Model", "Mesh", "CFD"]
     assert window.workspace_tabs.currentIndex() == 0
     assert window.workspace_tabs.geometry().bottom() == (
         window.workspace_bar.rect().bottom()
@@ -196,7 +196,7 @@ def test_main_window_uses_black_client_title_bar(qtbot) -> None:
     assert [
         window.project_root_item.child(index).text(0)
         for index in range(window.project_root_item.childCount())
-    ] == ["Geometry", "Boundaries", "Mesh"]
+    ] == ["Geometry", "Boundaries", "Mesh", "Simulation"]
     assert window.project_pane.minimumWidth() == 118
     assert window.project_pane.maximumWidth() == 158
     project_margins = window.project_pane.layout().contentsMargins()
@@ -242,7 +242,7 @@ def test_main_window_uses_black_client_title_bar(qtbot) -> None:
     assert not window.mesh_item.isExpanded()
     assert window.project_tree.currentItem() is None
     assert not window.project_tree.selectedItems()
-    assert window.properties_stack.count() == 5
+    assert window.properties_stack.count() == 6
     assert window.properties_stack.currentIndex() == 0
     assert window.properties_page_title.text() == ""
     assert window.properties_stack.isHidden()
@@ -252,6 +252,9 @@ def test_main_window_uses_black_client_title_bar(qtbot) -> None:
         window.import_panel
     )
     assert window.properties_stack.widget(4).widget().isAncestorOf(
+        window.cfd_panel
+    )
+    assert window.properties_stack.widget(5).widget().isAncestorOf(
         window.cut_panel.editor_widget
     )
     geometry_sections = window.property_sections[0]
@@ -764,7 +767,7 @@ def test_plane_cut_workflow_applies_caps_and_undoes(qtbot,
 
     assert window.start_plane_cut()
     assert window.vtk_view.cut_active
-    assert window.properties_stack.currentIndex() == 4
+    assert window.properties_stack.currentIndex() == 5
     assert window.properties_page_title.text() == "Geometry › Cut Plane"
     assert not window.project_tree.isEnabled()
     assert not window.workspace_tabs.isEnabled()

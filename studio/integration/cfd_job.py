@@ -156,6 +156,19 @@ class CfdJob(QObject):
         self.process.terminate()
         QTimer.singleShot(kill_after_ms, self._kill_if_active)
 
+    def stop_and_wait(self,
+                      timeout_ms: int = 3000
+        ) -> None:
+        """Cancel an active job and synchronously reap it during shutdown."""
+
+        if not self.is_active:
+            return
+        self.cancel(kill_after_ms=timeout_ms)
+        if self.process.waitForFinished(timeout_ms):
+            return
+        self.process.kill()
+        self.process.waitForFinished(timeout_ms)
+
     def _kill_if_active(self) -> None:
         if self.process.state() != QProcess.ProcessState.NotRunning:
             self.process.kill()
