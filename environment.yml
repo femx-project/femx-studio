@@ -1,4 +1,4 @@
-name: my-env
+name: femx-studio
 channels:
   - conda-forge
 dependencies:
