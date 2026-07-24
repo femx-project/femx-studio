@@ -6,9 +6,15 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
-from vtk import vtkCleanPolyData, vtkIntArray, vtkPolyData, vtkSTLReader, vtkTriangleFilter
+from vtk import (
+    vtkCleanPolyData,
+    vtkIntArray,
+    vtkPolyData,
+    vtkSTLReader,
+    vtkTriangleFilter,
+)
 
-from studio.model import Boundary, BoundarySource, BoundaryType, SurfaceModel
+from studio.model import Boundary, BoundarySource, SurfaceModel
 
 
 class StlLoadError(RuntimeError):
@@ -53,10 +59,8 @@ def _read_poly_data(path: Path) -> vtkPolyData:
     return output
 
 
-def load_stl(path: str | Path,
-             length_unit: str = "mm"
-    ) -> SurfaceModel:
-    """Load an ASCII or binary STL and label every triangle as ``wall``."""
+def load_stl(path: str | Path, length_unit: str = "mm") -> SurfaceModel:
+    """Load an STL and create one editable geometric boundary tag."""
 
     source = Path(path).expanduser().resolve()
     if not source.is_file():
@@ -73,18 +77,17 @@ def load_stl(path: str | Path,
     boundary_ids = vtkIntArray()
     boundary_ids.SetName("boundary_id")
     boundary_ids.SetNumberOfTuples(poly_data.GetNumberOfPolys())
-    boundary_ids.Fill(0)
+    boundary_ids.Fill(1)
     poly_data.GetCellData().AddArray(boundary_ids)
 
     try:
         return SurfaceModel(
             poly_data=poly_data,
             boundaries={
-                0: Boundary(
-                    boundary_id=0,
-                    name="wall",
-                    kind=BoundaryType.WALL,
-                    source=BoundarySource.WALL,
+                1: Boundary(
+                    boundary_id=1,
+                    name="boundary_1",
+                    source=BoundarySource.IMPORTED_SURFACE,
                 )
             },
             length_unit=length_unit,
@@ -100,7 +103,9 @@ def summarize_surface(surface: SurfaceModel) -> SurfaceSummary:
     points = surface.points()
     triangles = surface.triangles()
     corners = points[triangles]
-    cross_products = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    cross_products = np.cross(
+        corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]
+    )
     area = 0.5 * np.linalg.norm(cross_products, axis=1).sum()
     bounds = tuple(float(value) for value in surface.poly_data.GetBounds())
     dimensions = (

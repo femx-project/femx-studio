@@ -26,6 +26,42 @@ class CfdResultFiles:
     case_path: Path
 
 
+class CfdFlowSeries:
+    """Read individual saved time levels from one XDMF flow trajectory."""
+
+    def __init__(self, path: str | Path) -> None:
+        self.path = Path(path).expanduser().resolve()
+        self._reader = vtkXdmfReader()
+        self._reader.SetFileName(str(self.path))
+        self._reader.UpdateInformation()
+        information = self._reader.GetOutputInformation(0)
+        time_steps = vtkStreamingDemandDrivenPipeline.TIME_STEPS()
+        if information.Has(time_steps):
+            count = information.Length(time_steps)
+            self.times = tuple(
+                float(information.Get(time_steps, index)) for index in range(count)
+            )
+        else:
+            self.times = (0.0,)
+        if not self.times:
+            self.times = (0.0,)
+
+    def read_step(self, index: int) -> vtkDataSet:
+        """Read and detach one trajectory step by its zero-based index."""
+
+        if not -len(self.times) <= index < len(self.times):
+            raise IndexError(f"CFD time-step index is out of range: {index}")
+        normalized_index = index % len(self.times)
+        self._reader.UpdateTimeStep(self.times[normalized_index])
+        self._reader.Update()
+        output = self._reader.GetOutputDataObject(0)
+        if not isinstance(output, vtkDataSet) or output.GetNumberOfPoints() == 0:
+            raise ValueError(f"CFD flow contains no mesh points: {self.path}")
+        detached = output.NewInstance()
+        detached.DeepCopy(output)
+        return detached
+
+
 def _json_object(path: Path) -> dict[str, object]:
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
@@ -36,10 +72,7 @@ def _json_object(path: Path) -> dict[str, object]:
     return value
 
 
-def _result_file(directory: Path,
-                 value: object,
-                 name: str
-    ) -> Path:
+def _result_file(directory: Path, value: object, name: str) -> Path:
     if not isinstance(value, str) or not value:
         raise ValueError(f"CFD result is missing '{name}'")
     relative = Path(value)
@@ -82,20 +115,4 @@ def load_cfd_result(directory: str | Path) -> CfdResultFiles:
 def read_final_flow(path: str | Path) -> vtkDataSet:
     """Read and detach the final time level from a femx XDMF trajectory."""
 
-    flow_path = Path(path).expanduser().resolve()
-    reader = vtkXdmfReader()
-    reader.SetFileName(str(flow_path))
-    reader.UpdateInformation()
-    information = reader.GetOutputInformation(0)
-    time_steps = vtkStreamingDemandDrivenPipeline.TIME_STEPS()
-    if information.Has(time_steps):
-        count = information.Length(time_steps)
-        if count:
-            reader.UpdateTimeStep(information.Get(time_steps, count - 1))
-    reader.Update()
-    output = reader.GetOutputDataObject(0)
-    if not isinstance(output, vtkDataSet) or output.GetNumberOfPoints() == 0:
-        raise ValueError(f"CFD flow contains no mesh points: {flow_path}")
-    detached = output.NewInstance()
-    detached.DeepCopy(output)
-    return detached
+    return CfdFlowSeries(path).read_step(-1)

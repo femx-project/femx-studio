@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import math
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
@@ -12,6 +13,7 @@ import gmsh
 from studio.model import SurfaceModel
 
 from .gmsh_model import build_discrete_volume
+from .quality import minimum_tetrahedron_edge_length
 
 
 class MeshGenerationError(RuntimeError):
@@ -40,11 +42,17 @@ class GmshMeshSummary:
     boundary_physical_tags: dict[str, int]
     volume_physical_tag: int
     log: tuple[str, ...]
+    minimum_edge_length: float | None = None
+
+    def __post_init__(self) -> None:
+        if self.minimum_edge_length is not None and (
+            not math.isfinite(self.minimum_edge_length)
+            or self.minimum_edge_length <= 0.0
+        ):
+            raise ValueError("minimum_edge_length must be positive and finite")
 
 
-def _element_count(dim: int,
-                   tag: int = -1
-    ) -> int:
+def _element_count(dim: int, tag: int = -1) -> int:
     _, element_tags, _ = gmsh.model.mesh.getElements(dim, tag)
     return sum(len(tags) for tags in element_tags)
 
@@ -64,10 +72,9 @@ def _tetrahedron_count() -> int:
     return count
 
 
-def generate_mesh(surface: SurfaceModel,
-                  output_path: str | Path,
-                  options: MeshOptions | None = None
-    ) -> GmshMeshSummary:
+def generate_mesh(
+    surface: SurfaceModel, output_path: str | Path, options: MeshOptions | None = None
+) -> GmshMeshSummary:
     """Generate and atomically write a labeled MSH 4.1 ASCII mesh."""
 
     surface.validate()
@@ -102,6 +109,7 @@ def generate_mesh(surface: SurfaceModel,
         num_tetrahedra = _tetrahedron_count()
         if num_tetrahedra == 0:
             raise MeshGenerationError("Gmsh generated no tetrahedra")
+        minimum_edge_length = minimum_tetrahedron_edge_length()
 
         boundary_counts = {
             surface.boundaries[boundary_id].name: _element_count(2, entity)
@@ -126,6 +134,7 @@ def generate_mesh(surface: SurfaceModel,
             boundary_physical_tags=boundary_tags,
             volume_physical_tag=entities.volume_physical_tag,
             log=log,
+            minimum_edge_length=minimum_edge_length,
         )
     except MeshGenerationError:
         raise

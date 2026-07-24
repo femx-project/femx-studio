@@ -58,9 +58,9 @@ def estimate_surface_target_size(surface: SurfaceModel) -> float:
     return target_size
 
 
-def _requested_target_size(surface: SurfaceModel,
-                           requested_size: float | None
-    ) -> float:
+def _requested_target_size(
+    surface: SurfaceModel, requested_size: float | None
+) -> float:
     if requested_size is None:
         return estimate_surface_target_size(surface)
     if not np.isfinite(requested_size) or requested_size <= 0.0:
@@ -86,9 +86,7 @@ def _add_labeled_surfaces(surface: SurfaceModel) -> dict[int, int]:
     for boundary_id in sorted(surface.boundaries):
         cell_ids = np.flatnonzero(boundary_ids == boundary_id)
         if not len(cell_ids):
-            raise SurfaceRemeshError(
-                f"boundary {boundary_id} contains no triangles"
-            )
+            raise SurfaceRemeshError(f"boundary {boundary_id} contains no triangles")
         used_points = np.unique(triangles[cell_ids].reshape(-1))
         entity = gmsh.model.addDiscreteEntity(2)
         node_tags = np.arange(
@@ -197,8 +195,7 @@ def _extract_triangles(
     boundary_ids = np.concatenate(boundary_id_blocks)
     used_node_tags = np.unique(triangle_node_tags.reshape(-1))
     output_id_by_tag = {
-        int(node_tag): point_id
-        for point_id, node_tag in enumerate(used_node_tags)
+        int(node_tag): point_id for point_id, node_tag in enumerate(used_node_tags)
     }
     try:
         points = np.asarray(
@@ -219,11 +216,12 @@ def _extract_triangles(
     return points, triangles, boundary_ids
 
 
-def _make_poly_data(source: SurfaceModel,
-                    points_array: np.ndarray,
-                    triangles: np.ndarray,
-                    boundary_ids: np.ndarray
-    ) -> vtkPolyData:
+def _make_poly_data(
+    source: SurfaceModel,
+    points_array: np.ndarray,
+    triangles: np.ndarray,
+    boundary_ids: np.ndarray,
+) -> vtkPolyData:
     points = vtkPoints()
     points.SetData(numpy_to_vtk(points_array, deep=True))
     polygons = vtkCellArray()
@@ -260,9 +258,9 @@ def _validate_input(surface: SurfaceModel) -> SurfaceValidationReport:
     return report
 
 
-def remesh_surface(surface: SurfaceModel,
-                   target_size: float | None = None
-    ) -> SurfaceRemeshResult:
+def remesh_surface(
+    surface: SurfaceModel, target_size: float | None = None
+) -> SurfaceRemeshResult:
     """Uniformly remesh the whole surface while retaining boundary metadata.
 
     ``target_size=None`` infers a representative size from the current surface.

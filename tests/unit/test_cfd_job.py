@@ -12,30 +12,13 @@ def _case(tmp_path: Path) -> Path:
     return path
 
 
-def _script(tmp_path: Path,
-            source: str
-    ) -> Path:
+def _script(tmp_path: Path, source: str) -> Path:
     path = tmp_path / "fake_forward.py"
     path.write_text(source, encoding="utf-8")
     return path
 
 
-def test_conda_command_builds_uncaptured_forward_invocation() -> None:
-    command = CfdCommand.conda("femx-cfd")
-
-    assert command.program == "conda"
-    assert command.prefix_arguments == (
-        "run",
-        "--no-capture-output",
-        "-n",
-        "femx-cfd",
-        "femx-forward",
-    )
-
-
-def test_job_streams_json_progress_and_diagnostics(qtbot,
-                                                   tmp_path: Path
-    ) -> None:
+def test_job_streams_json_progress_and_diagnostics(qtbot, tmp_path: Path) -> None:
     script = _script(
         tmp_path,
         "import json, sys\n"
@@ -68,9 +51,7 @@ def test_job_streams_json_progress_and_diagnostics(qtbot,
     assert states == ["starting", "running", "completed"]
 
 
-def test_job_reports_failure_to_start(qtbot,
-                                      tmp_path: Path
-    ) -> None:
+def test_job_reports_failure_to_start(qtbot, tmp_path: Path) -> None:
     job = CfdJob(CfdCommand(str(tmp_path / "missing-femx-forward")))
 
     with qtbot.waitSignal(job.failed, timeout=5000) as failed:
@@ -80,9 +61,7 @@ def test_job_reports_failure_to_start(qtbot,
     assert failed.args[0]
 
 
-def test_job_can_cancel_running_process(qtbot,
-                                        tmp_path: Path
-    ) -> None:
+def test_job_can_cancel_running_process(qtbot, tmp_path: Path) -> None:
     script = _script(
         tmp_path,
         "import json, time\n"

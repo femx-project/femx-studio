@@ -8,12 +8,12 @@ import numpy as np
 from vtk import vtkCellArray, vtkIntArray, vtkPoints, vtkPolyData
 from vtk.util.numpy_support import numpy_to_vtk
 
-from studio.model import Boundary, BoundarySource, BoundaryType, SurfaceModel
+from studio.model import Boundary, BoundarySource, SurfaceModel
 
 
-def surface_from_triangles(points: list[tuple[float, float, float]],
-                           triangles: list[tuple[int, int, int]]
-    ) -> SurfaceModel:
+def surface_from_triangles(
+    points: list[tuple[float, float, float]], triangles: list[tuple[int, int, int]]
+) -> SurfaceModel:
     """Build a single-boundary surface for topology failure tests."""
 
     vtk_points = vtkPoints()
@@ -35,19 +35,19 @@ def surface_from_triangles(points: list[tuple[float, float, float]],
             0: Boundary(
                 0,
                 "wall",
-                BoundaryType.WALL,
                 BoundarySource.SYNTHETIC,
             )
         },
     )
 
 
-def cylinder_surface(resolution: int = 24,
-                     radius: float = 1.0,
-                     length: float = 2.0,
-                     cap_bottom: bool = True,
-                     cap_top: bool = True
-    ) -> SurfaceModel:
+def cylinder_surface(
+    resolution: int = 24,
+    radius: float = 1.0,
+    length: float = 2.0,
+    cap_bottom: bool = True,
+    cap_top: bool = True,
+) -> SurfaceModel:
     """Return an outward-oriented cylinder with optional labeled caps."""
 
     if resolution < 3:
@@ -79,7 +79,6 @@ def cylinder_surface(resolution: int = 24,
         0: Boundary(
             0,
             "wall",
-            BoundaryType.WALL,
             BoundarySource.SYNTHETIC,
             (0.7, 0.7, 0.7),
         )
@@ -94,7 +93,6 @@ def cylinder_surface(resolution: int = 24,
         boundaries[1] = Boundary(
             1,
             "inlet",
-            BoundaryType.INLET,
             BoundarySource.SYNTHETIC,
             (0.9, 0.2, 0.2),
         )
@@ -104,14 +102,11 @@ def cylinder_surface(resolution: int = 24,
         coordinates.append((0.0, 0.0, length))
         for index in range(resolution):
             following = (index + 1) % resolution
-            triangles.append(
-                (top_center, resolution + index, resolution + following)
-            )
+            triangles.append((top_center, resolution + index, resolution + following))
             boundary_ids.append(top_boundary_id)
         boundaries[top_boundary_id] = Boundary(
             top_boundary_id,
             "outlet",
-            BoundaryType.OUTLET,
             BoundarySource.SYNTHETIC,
             (0.2, 0.4, 0.9),
         )
@@ -140,19 +135,17 @@ def cylinder_surface(resolution: int = 24,
     )
 
 
-def capped_cylinder_surface(resolution: int = 24,
-                            radius: float = 1.0,
-                            length: float = 2.0
-    ) -> SurfaceModel:
+def capped_cylinder_surface(
+    resolution: int = 24, radius: float = 1.0, length: float = 2.0
+) -> SurfaceModel:
     """Return an outward-oriented cylinder with two labeled caps."""
 
     return cylinder_surface(resolution, radius, length)
 
 
-def open_cylinder_surface(resolution: int = 24,
-                          radius: float = 1.0,
-                          length: float = 2.0
-    ) -> SurfaceModel:
+def open_cylinder_surface(
+    resolution: int = 24, radius: float = 1.0, length: float = 2.0
+) -> SurfaceModel:
     """Return an outward-oriented cylinder with two open ends."""
 
     return cylinder_surface(

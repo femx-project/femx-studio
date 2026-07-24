@@ -4,9 +4,15 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from vtk import vtkCleanPolyData, vtkIntArray, vtkPLYReader, vtkPolyData, vtkTriangleFilter
+from vtk import (
+    vtkCleanPolyData,
+    vtkIntArray,
+    vtkPLYReader,
+    vtkPolyData,
+    vtkTriangleFilter,
+)
 
-from studio.model import Boundary, BoundarySource, BoundaryType, SurfaceModel
+from studio.model import Boundary, BoundarySource, SurfaceModel
 
 
 class PlyLoadError(RuntimeError):
@@ -38,9 +44,7 @@ def _read_poly_data(path: Path) -> vtkPolyData:
     return output
 
 
-def load_ply(path: str | Path,
-             length_unit: str = "mm"
-    ) -> SurfaceModel:
+def load_ply(path: str | Path, length_unit: str = "mm") -> SurfaceModel:
     """Load an ASCII or binary PLY and label every triangle as ``wall``."""
 
     source = Path(path).expanduser().resolve()
@@ -58,18 +62,17 @@ def load_ply(path: str | Path,
     boundary_ids = vtkIntArray()
     boundary_ids.SetName("boundary_id")
     boundary_ids.SetNumberOfTuples(poly_data.GetNumberOfPolys())
-    boundary_ids.Fill(0)
+    boundary_ids.Fill(1)
     poly_data.GetCellData().AddArray(boundary_ids)
 
     try:
         return SurfaceModel(
             poly_data=poly_data,
             boundaries={
-                0: Boundary(
-                    boundary_id=0,
-                    name="wall",
-                    kind=BoundaryType.WALL,
-                    source=BoundarySource.WALL,
+                1: Boundary(
+                    boundary_id=1,
+                    name="boundary_1",
+                    source=BoundarySource.IMPORTED_SURFACE,
                 )
             },
             length_unit=length_unit,

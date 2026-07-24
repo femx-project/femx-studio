@@ -253,6 +253,51 @@ QWidget#propertySectionBody {
     border-bottom-right-radius: 3px;
 }
 
+QWidget[cfdCard="true"] {
+    background-color: #282d33;
+    border: 1px solid #3b424b;
+    border-radius: 4px;
+}
+
+QLabel#cfdPageDescription,
+QLabel#cfdCardDescription {
+    color: #89919a;
+}
+
+QLabel#cfdSectionTitle {
+    color: #e8e4db;
+    font-size: 10px;
+    font-weight: 700;
+}
+
+QLabel[readiness="ready"] {
+    color: #e8e4db;
+    font-weight: 600;
+}
+
+QLabel[readiness="pending"] {
+    color: #89919a;
+}
+
+QLabel[metricState="good"] {
+    color: #9fc6a3;
+    font-weight: 600;
+}
+
+QLabel[metricState="caution"] {
+    color: #d4a95c;
+    font-weight: 600;
+}
+
+QLabel[metricState="warning"] {
+    color: #e17b72;
+    font-weight: 600;
+}
+
+QLabel[metricState="pending"] {
+    color: #89919a;
+}
+
 QWidget#cutIdleState,
 QWidget#cutEditorState {
     background-color: transparent;
@@ -445,7 +490,8 @@ QPushButton#applyPlaneCutButton {
 
 QPushButton#capAllOpeningsButton,
 QPushButton#applyBoundaryButton,
-QPushButton#generateMeshButton {
+QPushButton#generateMeshButton,
+QPushButton#runCfdButton {
     background-color: #315f8d;
     color: #f4f0e7;
     border-color: #5f86ad;
@@ -454,20 +500,23 @@ QPushButton#generateMeshButton {
 
 QPushButton#capAllOpeningsButton:hover,
 QPushButton#applyBoundaryButton:hover,
-QPushButton#generateMeshButton:hover {
+QPushButton#generateMeshButton:hover,
+QPushButton#runCfdButton:hover {
     background-color: #3d72a3;
     border-color: #76a4cc;
 }
 
 QPushButton#capAllOpeningsButton:pressed,
 QPushButton#applyBoundaryButton:pressed,
-QPushButton#generateMeshButton:pressed {
+QPushButton#generateMeshButton:pressed,
+QPushButton#runCfdButton:pressed {
     background-color: #274d73;
 }
 
 QPushButton#capAllOpeningsButton:disabled,
 QPushButton#applyBoundaryButton:disabled,
-QPushButton#generateMeshButton:disabled {
+QPushButton#generateMeshButton:disabled,
+QPushButton#runCfdButton:disabled {
     background-color: #24282d;
     color: #6d737c;
     border-color: #343a42;
@@ -841,36 +890,85 @@ _THEME_SPECS = {
 
 _SEMANTIC_COLOR_GROUPS = {
     "chrome": (
-        "#17191d", "#181b1f", "#181b20", "#171a1e", "#1b1e23", "#1a1d21",
+        "#17191d",
+        "#181b1f",
+        "#181b20",
+        "#171a1e",
+        "#1b1e23",
+        "#1a1d21",
     ),
     "base": ("#1d2025",),
     "pane": ("#1e2227", "#22262b", "#22252a", "#24282d"),
     "surface": ("#20242a", "#1d2126", "#1c2025"),
     "card": ("#23282e", "#24292f", "#262b31", "#282d33"),
     "raised": (
-        "#292d33", "#292e34", "#2a2e34", "#2b3036", "#30363d", "#333940",
+        "#292d33",
+        "#292e34",
+        "#2a2e34",
+        "#2b3036",
+        "#30363d",
+        "#333940",
         "#383d44",
     ),
     "border": (
-        "#2d3238", "#30343a", "#30343b", "#353b43", "#363c44", "#373e46",
-        "#3a4048", "#3a4149", "#3a3f47",
+        "#2d3238",
+        "#30343a",
+        "#30343b",
+        "#353b43",
+        "#363c44",
+        "#373e46",
+        "#3a4048",
+        "#3a4149",
+        "#3a3f47",
     ),
     "strong": (
-        "#101216", "#111317", "#3b424b", "#3c434b", "#3d444c", "#3d444d",
-        "#454b53", "#454b54", "#59616c",
+        "#101216",
+        "#111317",
+        "#3b424b",
+        "#3c434b",
+        "#3d444c",
+        "#3d444d",
+        "#454b53",
+        "#454b54",
+        "#59616c",
     ),
     "text": (
-        "#e5e2d9", "#ede9df", "#f0ede4", "#eeeae1", "#f2eee5", "#ece8df",
-        "#e8e4db", "#e9e6dd", "#d8d9d1", "#cdd0c8", "#f4f0e7", "#dedfd8",
-        "#c9ccc4", "#deddd6", "#ebe7de", "#f7f4eb",
+        "#e5e2d9",
+        "#ede9df",
+        "#f0ede4",
+        "#eeeae1",
+        "#f2eee5",
+        "#ece8df",
+        "#e8e4db",
+        "#e9e6dd",
+        "#d8d9d1",
+        "#cdd0c8",
+        "#f4f0e7",
+        "#dedfd8",
+        "#c9ccc4",
+        "#deddd6",
+        "#ebe7de",
+        "#f7f4eb",
     ),
     "muted": (
-        "#a7ada6", "#c9cbc4", "#b8beb7", "#b8bbb4", "#adb1aa", "#b5bab3",
+        "#a7ada6",
+        "#c9cbc4",
+        "#b8beb7",
+        "#b8bbb4",
+        "#adb1aa",
+        "#b5bab3",
         "#adb3ac",
     ),
     "dim": (
-        "#858e98", "#7c858f", "#89919a", "#707782", "#696f78", "#676e77",
-        "#6d737c", "#666d77", "#737a84",
+        "#858e98",
+        "#7c858f",
+        "#89919a",
+        "#707782",
+        "#696f78",
+        "#676e77",
+        "#6d737c",
+        "#666d77",
+        "#737a84",
     ),
     "selection": ("#294766", "#2c5279", "#334f73", "#2b4e72", "#2c4d70"),
 }
@@ -932,7 +1030,10 @@ def style_sheet_for(theme: StudioTheme | str) -> str:
         lambda match: replacements.get(match.group(0), match.group(0)),
         _BASE_STYLE_SHEET,
     )
-    return style_sheet + "\n\n" + f"""
+    return (
+        style_sheet
+        + "\n\n"
+        + f"""
 
 QTabBar#workspaceTabs::tab:selected {{
     background-color: transparent;
@@ -951,10 +1052,12 @@ QToolButton:checked {{
 
 QPushButton#capAllOpeningsButton,
 QPushButton#applyBoundaryButton,
-QPushButton#generateMeshButton {{
+QPushButton#generateMeshButton,
+QPushButton#runCfdButton {{
     color: {spec.primary_text};
 }}
 """.strip()
+    )
 
 
 def viewer_colors_for(theme: StudioTheme | str) -> ViewerColors:
@@ -963,9 +1066,7 @@ def viewer_colors_for(theme: StudioTheme | str) -> ViewerColors:
     return _THEME_SPECS[coerce_theme(theme)].viewer
 
 
-def apply_theme(application: QApplication,
-                theme: StudioTheme | str
-        ) -> StudioTheme:
+def apply_theme(application: QApplication, theme: StudioTheme | str) -> StudioTheme:
     """Apply a named Fusion palette and coordinated widget stylesheet."""
 
     selected_theme = coerce_theme(theme)

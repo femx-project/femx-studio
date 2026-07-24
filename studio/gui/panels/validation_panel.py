@@ -10,9 +10,7 @@ from studio.processing import SurfaceValidationReport
 class ValidationPanel(QWidget):
     """Present meshing-relevant topology checks in a compact form."""
 
-    def __init__(self,
-                 parent: QWidget | None = None
-        ) -> None:
+    def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("validationPanel")
 
@@ -43,9 +41,7 @@ class ValidationPanel(QWidget):
         layout.addSpacing(8)
         layout.addLayout(checks)
 
-    def set_report(self,
-                   report: SurfaceValidationReport
-        ) -> None:
+    def set_report(self, report: SurfaceValidationReport) -> None:
         if report.is_valid_for_meshing:
             status = "Ready for volume meshing"
         elif (
@@ -66,8 +62,6 @@ class ValidationPanel(QWidget):
         self.components_value.setText(str(report.num_connected_components))
         self.boundary_edges_value.setText(f"{report.num_boundary_edges:,}")
         self.non_manifold_value.setText(f"{report.num_non_manifold_edges:,}")
-        self.orientation_value.setText(
-            f"{report.num_inconsistently_oriented_edges:,}"
-        )
+        self.orientation_value.setText(f"{report.num_inconsistently_oriented_edges:,}")
         self.degenerate_value.setText(f"{report.num_degenerate_triangles:,}")
         self.duplicate_value.setText(f"{report.num_duplicate_triangles:,}")

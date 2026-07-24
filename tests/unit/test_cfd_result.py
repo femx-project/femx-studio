@@ -3,12 +3,10 @@ from pathlib import Path
 
 import pytest
 
-from studio.integration import load_cfd_result
+from studio.integration import CfdFlowSeries, load_cfd_result
 
 
-def _write_json(path: Path,
-                value: object
-    ) -> None:
+def _write_json(path: Path, value: object) -> None:
     path.write_text(json.dumps(value), encoding="utf-8")
 
 
@@ -80,3 +78,58 @@ def test_rejects_manifest_path_escape(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="escapes"):
         load_cfd_result(tmp_path)
+
+
+def test_reads_each_saved_xdmf_time_step(tmp_path: Path) -> None:
+    grids = []
+    for index, (time, speed) in enumerate(((0.0, 1.0), (0.25, 2.0))):
+        velocity = " ".join(f"{speed} 0 0" for _ in range(4))
+        grids.append(
+            f"""
+            <Grid Name="Step{index}" GridType="Uniform">
+              <Time Value="{time}"/>
+              <Topology TopologyType="Tetrahedron" NumberOfElements="1">
+                <DataItem Dimensions="1 4" NumberType="Int" Format="XML">
+                  0 1 2 3
+                </DataItem>
+              </Topology>
+              <Geometry GeometryType="XYZ">
+                <DataItem Dimensions="4 3" NumberType="Float" Format="XML">
+                  0 0 0  1 0 0  0 1 0  0 0 1
+                </DataItem>
+              </Geometry>
+              <Attribute Name="velocity" AttributeType="Vector" Center="Node">
+                <DataItem Dimensions="4 3" NumberType="Float" Format="XML">
+                  {velocity}
+                </DataItem>
+              </Attribute>
+            </Grid>
+            """
+        )
+    path = tmp_path / "flow.xdmf"
+    path.write_text(
+        """
+        <?xml version="1.0"?>
+        <Xdmf Version="2.0">
+          <Domain>
+            <Grid Name="time_series" GridType="Collection" CollectionType="Temporal">
+        """.lstrip()
+        + "".join(grids)
+        + """
+            </Grid>
+          </Domain>
+        </Xdmf>
+        """,
+        encoding="utf-8",
+    )
+
+    series = CfdFlowSeries(path)
+    initial = series.read_step(0)
+    final = series.read_step(1)
+
+    assert series.times == (0.0, 0.25)
+    assert initial.GetPointData().GetArray("velocity").GetTuple3(0) == (1.0, 0.0, 0.0)
+    assert final.GetPointData().GetArray("velocity").GetTuple3(0) == (2.0, 0.0, 0.0)
+
+    with pytest.raises(IndexError, match="out of range"):
+        series.read_step(2)

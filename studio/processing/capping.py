@@ -13,7 +13,7 @@ from vtk.util.numpy_support import (
     numpy_to_vtkIdTypeArray,
 )
 
-from studio.model import Boundary, BoundarySource, BoundaryType, SurfaceModel
+from studio.model import Boundary, BoundarySource, SurfaceModel
 
 from .openings import OpeningLoop, detect_openings
 from .validation import SurfaceValidationReport, build_edge_topology, validate_surface
@@ -57,19 +57,26 @@ def _loop_edges(point_ids: tuple[int, ...]) -> set[tuple[int, int]]:
     }
 
 
-def _validate_opening_selection(surface: SurfaceModel,
-                                openings: tuple[OpeningLoop, ...]
-    ) -> tuple[set[tuple[int, int]], int]:
+def _validate_opening_selection(
+    surface: SurfaceModel, openings: tuple[OpeningLoop, ...]
+) -> tuple[set[tuple[int, int]], int]:
     topology = build_edge_topology(surface)
-    available = {tuple(int(value) for value in edge) for edge in topology.boundary_edges}
+    available = {
+        tuple(int(value) for value in edge) for edge in topology.boundary_edges
+    }
     selected: set[tuple[int, int]] = set()
 
     for opening in openings:
         if len(opening.point_ids) < 3 or len(set(opening.point_ids)) != len(
             opening.point_ids
         ):
-            raise CapGenerationError("opening loop must contain at least three unique points")
-        if any(point_id < 0 or point_id >= surface.num_points for point_id in opening.point_ids):
+            raise CapGenerationError(
+                "opening loop must contain at least three unique points"
+            )
+        if any(
+            point_id < 0 or point_id >= surface.num_points
+            for point_id in opening.point_ids
+        ):
             raise CapGenerationError("opening loop references an invalid surface point")
 
         edges = _loop_edges(opening.point_ids)
@@ -90,9 +97,7 @@ def _validate_opening_selection(surface: SurfaceModel,
     return selected, len(available)
 
 
-def _triangulate_loop(surface: SurfaceModel,
-                      opening: OpeningLoop
-    ) -> np.ndarray:
+def _triangulate_loop(surface: SurfaceModel, opening: OpeningLoop) -> np.ndarray:
     point_ids = np.asarray(opening.point_ids, dtype=np.int64)
     coordinates = surface.points()[point_ids]
     normal = np.asarray(opening.plane_normal, dtype=float)
@@ -103,14 +108,13 @@ def _triangulate_loop(surface: SurfaceModel,
     second_axis = np.cross(normal, first_axis)
     projected = np.column_stack((coordinates @ first_axis, coordinates @ second_axis))
 
-    def cross2d(first: np.ndarray,
-                second: np.ndarray
-        ) -> float:
+    def cross2d(first: np.ndarray, second: np.ndarray) -> float:
         return float(first[0] * second[1] - first[1] * second[0])
 
     following = np.roll(projected, -1, axis=0)
     signed_double_area = sum(
-        cross2d(first, second) for first, second in zip(projected, following, strict=True)
+        cross2d(first, second)
+        for first, second in zip(projected, following, strict=True)
     )
     if signed_double_area == 0.0:
         raise CapGenerationError("opening loop has zero projected area")
@@ -193,14 +197,14 @@ def _triangulate_loop(surface: SurfaceModel,
                 "opening loop cannot be triangulated without degenerate triangles"
             )
         position, local_triangle = selected
-        triangles.append(
-            tuple(int(point_ids[index]) for index in local_triangle)
-        )
+        triangles.append(tuple(int(point_ids[index]) for index in local_triangle))
         del remaining[position]
 
     failed_states: set[tuple[int, ...]] = set()
 
-    def triangulate_tail(state: tuple[int, ...]) -> tuple[tuple[int, int, int], ...] | None:
+    def triangulate_tail(
+        state: tuple[int, ...],
+    ) -> tuple[tuple[int, int, int], ...] | None:
         if state in failed_states:
             return None
         if len(state) == 3:
@@ -214,17 +218,13 @@ def _triangulate_loop(surface: SurfaceModel,
             if final_double_area <= 2.0 * area_tolerance:
                 failed_states.add(state)
                 return None
-            return (
-                tuple(int(point_ids[index]) for index in state),
-            )
+            return (tuple(int(point_ids[index]) for index in state),)
 
         for position, local_triangle in ear_candidates(state):
             following = state[:position] + state[position + 1 :]
             following_triangles = triangulate_tail(following)
             if following_triangles is not None:
-                triangle = tuple(
-                    int(point_ids[index]) for index in local_triangle
-                )
+                triangle = tuple(int(point_ids[index]) for index in local_triangle)
                 return (triangle, *following_triangles)
 
         failed_states.add(state)
@@ -245,9 +245,9 @@ def _triangulate_loop(surface: SurfaceModel,
     return result
 
 
-def _opening_frame(surface: SurfaceModel,
-                   opening: OpeningLoop
-    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+def _opening_frame(
+    surface: SurfaceModel, opening: OpeningLoop
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     coordinates = surface.points()[np.asarray(opening.point_ids, dtype=np.int64)]
     center = coordinates.mean(axis=0)
     normal = np.asarray(opening.plane_normal, dtype=float)
@@ -265,10 +265,9 @@ def _opening_frame(surface: SurfaceModel,
     return center, first_axis, second_axis, projected
 
 
-def _cap_target_size(surface: SurfaceModel,
-                     opening: OpeningLoop,
-                     requested_size: float | None
-    ) -> float:
+def _cap_target_size(
+    surface: SurfaceModel, opening: OpeningLoop, requested_size: float | None
+) -> float:
     if requested_size is not None:
         if not np.isfinite(requested_size) or requested_size <= 0.0:
             raise CapGenerationError("cap target size must be positive and finite")
@@ -309,19 +308,18 @@ def _cap_target_size(surface: SurfaceModel,
     return target_size
 
 
-def _repair_degenerate_cap_triangles(surface: SurfaceModel,
-                                     opening: OpeningLoop,
-                                     interior_points: np.ndarray,
-                                     triangles: np.ndarray,
-                                     first_interior_point_id: int
-    ) -> np.ndarray:
+def _repair_degenerate_cap_triangles(
+    surface: SurfaceModel,
+    opening: OpeningLoop,
+    interior_points: np.ndarray,
+    triangles: np.ndarray,
+    first_interior_point_id: int,
+) -> np.ndarray:
     """Flip local diagonals when Gmsh leaves a nearly collinear rim ear."""
 
     surface_points = surface.points()
     scale = max(float(np.ptp(surface_points, axis=0).max()), 1.0)
-    minimum_double_area = (
-        2.0 * scale * scale * np.finfo(float).eps * 100.0
-    )
+    minimum_double_area = 2.0 * scale * scale * np.finfo(float).eps * 100.0
     coordinates = np.empty(
         (first_interior_point_id + len(interior_points), 3),
         dtype=float,
@@ -344,9 +342,7 @@ def _repair_degenerate_cap_triangles(surface: SurfaceModel,
 
     while True:
         signed_areas = signed_double_areas(repaired)
-        degenerate_ids = np.flatnonzero(
-            np.abs(signed_areas) <= minimum_double_area
-        )
+        degenerate_ids = np.flatnonzero(np.abs(signed_areas) <= minimum_double_area)
         if not len(degenerate_ids):
             return repaired
         nondegenerate_signs = np.sign(
@@ -374,9 +370,7 @@ def _repair_degenerate_cap_triangles(surface: SurfaceModel,
         repaired_one = False
         for triangle_id in degenerate_ids:
             triangle = repaired[triangle_id]
-            candidates: list[
-                tuple[float, int, np.ndarray, np.ndarray]
-            ] = []
+            candidates: list[tuple[float, int, np.ndarray, np.ndarray]] = []
             for edge_index in range(3):
                 first = int(triangle[edge_index])
                 second = int(triangle[(edge_index + 1) % 3])
@@ -385,9 +379,7 @@ def _repair_degenerate_cap_triangles(surface: SurfaceModel,
                 incident = edge_triangles[edge]
                 if len(incident) != 2:
                     continue
-                neighbor_id = (
-                    incident[0] if incident[1] == triangle_id else incident[1]
-                )
+                neighbor_id = incident[0] if incident[1] == triangle_id else incident[1]
                 neighbor = repaired[neighbor_id]
                 opposite = next(
                     (
@@ -411,9 +403,7 @@ def _repair_degenerate_cap_triangles(surface: SurfaceModel,
                     dtype=np.int64,
                 )
                 replacement_areas = signed_double_areas(replacement)
-                if np.any(
-                    replacement_areas * mesh_sign <= minimum_double_area
-                ):
+                if np.any(replacement_areas * mesh_sign <= minimum_double_area):
                     continue
                 candidates.append(
                     (
@@ -440,11 +430,12 @@ def _repair_degenerate_cap_triangles(surface: SurfaceModel,
             )
 
 
-def _remesh_opening(surface: SurfaceModel,
-                    opening: OpeningLoop,
-                    first_interior_point_id: int,
-                    target_size: float | None
-    ) -> _CapMesh:
+def _remesh_opening(
+    surface: SurfaceModel,
+    opening: OpeningLoop,
+    first_interior_point_id: int,
+    target_size: float | None,
+) -> _CapMesh:
     """Fill one fixed rim with a target-sized planar triangle mesh."""
 
     if gmsh.isInitialized():
@@ -573,10 +564,11 @@ def _remesh_opening(surface: SurfaceModel,
         gmsh.finalize()
 
 
-def _orient_cap(triangles: np.ndarray,
-                opening: OpeningLoop,
-                directed_surface_edges: dict[tuple[int, int], tuple[int, int]]
-    ) -> np.ndarray:
+def _orient_cap(
+    triangles: np.ndarray,
+    opening: OpeningLoop,
+    directed_surface_edges: dict[tuple[int, int], tuple[int, int]],
+) -> np.ndarray:
     directed_cap_edges = np.concatenate(
         (
             triangles[:, [0, 1]],
@@ -608,11 +600,12 @@ def _orient_cap(triangles: np.ndarray,
     return triangles
 
 
-def _make_poly_data(source: SurfaceModel,
-                    point_coordinates: np.ndarray,
-                    triangles: np.ndarray,
-                    boundary_ids: np.ndarray
-    ) -> vtkPolyData:
+def _make_poly_data(
+    source: SurfaceModel,
+    point_coordinates: np.ndarray,
+    triangles: np.ndarray,
+    boundary_ids: np.ndarray,
+) -> vtkPolyData:
     points = vtkPoints()
     points.SetData(numpy_to_vtk(point_coordinates, deep=True))
 
@@ -641,10 +634,9 @@ def _make_poly_data(source: SurfaceModel,
     return output
 
 
-def _boundary_names(surface: SurfaceModel,
-                    new_ids: tuple[int, ...],
-                    names: Sequence[str] | None
-    ) -> tuple[str, ...]:
+def _boundary_names(
+    surface: SurfaceModel, new_ids: tuple[int, ...], names: Sequence[str] | None
+) -> tuple[str, ...]:
     if names is not None:
         if len(names) != len(new_ids):
             raise CapGenerationError("boundary_names must match the number of openings")
@@ -660,16 +652,15 @@ def _boundary_names(surface: SurfaceModel,
     return result
 
 
-def _boundary_sources(new_ids: tuple[int, ...],
-                      source: BoundarySource,
-                      boundary_sources: Sequence[BoundarySource] | None
-    ) -> tuple[BoundarySource, ...]:
+def _boundary_sources(
+    new_ids: tuple[int, ...],
+    source: BoundarySource,
+    boundary_sources: Sequence[BoundarySource] | None,
+) -> tuple[BoundarySource, ...]:
     if boundary_sources is None:
         return (BoundarySource(source),) * len(new_ids)
     if len(boundary_sources) != len(new_ids):
-        raise CapGenerationError(
-            "boundary_sources must match the number of openings"
-        )
+        raise CapGenerationError("boundary_sources must match the number of openings")
     try:
         return tuple(BoundarySource(value) for value in boundary_sources)
     except ValueError as error:
@@ -678,13 +669,14 @@ def _boundary_sources(new_ids: tuple[int, ...],
         ) from error
 
 
-def cap_openings(surface: SurfaceModel,
-                 openings: Iterable[OpeningLoop] | None = None,
-                 boundary_names: Sequence[str] | None = None,
-                 source: BoundarySource = BoundarySource.ORIGINAL_OPENING,
-                 boundary_sources: Sequence[BoundarySource] | None = None,
-                 target_size: float | None = None
-    ) -> CapResult:
+def cap_openings(
+    surface: SurfaceModel,
+    openings: Iterable[OpeningLoop] | None = None,
+    boundary_names: Sequence[str] | None = None,
+    source: BoundarySource = BoundarySource.ORIGINAL_OPENING,
+    boundary_sources: Sequence[BoundarySource] | None = None,
+    target_size: float | None = None,
+) -> CapResult:
     """Attach a separate labeled cap to each selected opening.
 
     The input surface is not modified. If ``openings`` is omitted, every
@@ -703,7 +695,9 @@ def cap_openings(surface: SurfaceModel,
     if input_report.num_duplicate_triangles:
         raise CapGenerationError("cannot cap a surface with duplicate triangles")
 
-    selected_openings = tuple(detect_openings(surface) if openings is None else openings)
+    selected_openings = tuple(
+        detect_openings(surface) if openings is None else openings
+    )
     selected_edges, total_boundary_edges = _validate_opening_selection(
         surface, selected_openings
     )
@@ -756,7 +750,6 @@ def cap_openings(surface: SurfaceModel,
         boundaries[boundary_id] = Boundary(
             boundary_id=boundary_id,
             name=name,
-            kind=BoundaryType.OTHER,
             source=boundary_source,
             color=_CAP_COLORS[index % len(_CAP_COLORS)],
         )
@@ -787,9 +780,7 @@ def cap_openings(surface: SurfaceModel,
             "degenerate triangles": report.num_degenerate_triangles,
             "duplicate triangles": report.num_duplicate_triangles,
         }
-        issues = [
-            f"{name}={count}" for name, count in invalid_counts.items() if count
-        ]
+        issues = [f"{name}={count}" for name, count in invalid_counts.items() if count]
         raise CapGenerationError(
             "capping produced an invalid surface topology: " + ", ".join(issues)
         )

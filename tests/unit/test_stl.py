@@ -10,9 +10,9 @@ from tests.helpers import capped_cylinder_surface
 
 
 @pytest.mark.parametrize("binary", [False, True])
-def test_loads_ascii_and_binary_stl_as_wall(tmp_path: Path,
-                                            binary: bool
-    ) -> None:
+def test_loads_ascii_and_binary_stl_with_default_tag(
+    tmp_path: Path, binary: bool
+) -> None:
     source = capped_cylinder_surface(resolution=12)
     path = tmp_path / ("cylinder-binary.stl" if binary else "cylinder-ascii.stl")
     writer = vtkSTLWriter()
@@ -29,8 +29,8 @@ def test_loads_ascii_and_binary_stl_as_wall(tmp_path: Path,
 
     assert loaded.num_points == source.num_points
     assert loaded.num_triangles == source.num_triangles
-    assert set(loaded.boundary_ids()) == {0}
-    assert loaded.boundaries[0].name == "wall"
+    assert set(loaded.boundary_ids()) == {1}
+    assert loaded.boundaries[1].name == "boundary_1"
     assert summary.dimensions == pytest.approx((2.0, 2.0, 2.0))
     assert summary.surface_area > 0.0
     assert summary.length_unit == "m"

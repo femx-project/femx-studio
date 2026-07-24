@@ -33,26 +33,6 @@ class CfdCommand:
         if not self.program:
             raise ValueError("CFD command program must not be empty")
 
-    @classmethod
-    def conda(cls,
-              environment: str,
-              conda_program: str = "conda"
-        ) -> CfdCommand:
-        """Launch femx-forward from a named Conda environment."""
-
-        if not environment:
-            raise ValueError("Conda environment must not be empty")
-        return cls(
-            program=conda_program,
-            prefix_arguments=(
-                "run",
-                "--no-capture-output",
-                "-n",
-                environment,
-                "femx-forward",
-            ),
-        )
-
 
 class CfdJob(QObject):
     """Start, monitor, and cancel one femx-forward child process."""
@@ -64,16 +44,13 @@ class CfdJob(QObject):
     failed = Signal(str)
     canceled = Signal()
 
-    def __init__(self,
-                 command: CfdCommand | None = None,
-                 parent: QObject | None = None
-        ) -> None:
+    def __init__(
+        self, command: CfdCommand | None = None, parent: QObject | None = None
+    ) -> None:
         super().__init__(parent)
         self.command = command or CfdCommand()
         self.process = QProcess(self)
-        self.process.setProcessChannelMode(
-            QProcess.ProcessChannelMode.SeparateChannels
-        )
+        self.process.setProcessChannelMode(QProcess.ProcessChannelMode.SeparateChannels)
         self.process.started.connect(self._on_started)
         self.process.readyReadStandardOutput.connect(self._read_stdout)
         self.process.readyReadStandardError.connect(self._read_stderr)
@@ -100,18 +77,15 @@ class CfdJob(QObject):
             CfdJobState.STOPPING,
         }
 
-    def _set_state(self,
-                   state: CfdJobState
-        ) -> None:
+    def _set_state(self, state: CfdJobState) -> None:
         if self._state == state:
             return
         self._state = state
         self.state_changed.emit(state.value)
 
-    def start(self,
-              case_path: str | Path,
-              output_path: str | Path | None = None
-        ) -> None:
+    def start(
+        self, case_path: str | Path, output_path: str | Path | None = None
+    ) -> None:
         """Start femx-forward with JSON progress enabled."""
 
         if self.is_active:
@@ -144,9 +118,7 @@ class CfdJob(QObject):
         self._set_state(CfdJobState.STARTING)
         self.process.start()
 
-    def cancel(self,
-               kill_after_ms: int = 3000
-        ) -> None:
+    def cancel(self, kill_after_ms: int = 3000) -> None:
         """Request graceful termination, then kill a process that does not exit."""
 
         if not self.is_active or self._cancel_requested:
@@ -156,9 +128,7 @@ class CfdJob(QObject):
         self.process.terminate()
         QTimer.singleShot(kill_after_ms, self._kill_if_active)
 
-    def stop_and_wait(self,
-                      timeout_ms: int = 3000
-        ) -> None:
+    def stop_and_wait(self, timeout_ms: int = 3000) -> None:
         """Cancel an active job and synchronously reap it during shutdown."""
 
         if not self.is_active:
@@ -196,18 +166,14 @@ class CfdJob(QObject):
         )
 
     @staticmethod
-    def _consume_lines(buffer: str,
-                       consume
-        ) -> str:
+    def _consume_lines(buffer: str, consume) -> str:
         lines = buffer.split("\n")
         for line in lines[:-1]:
             if line:
                 consume(line.rstrip("\r"))
         return lines[-1]
 
-    def _handle_stdout_line(self,
-                            line: str
-        ) -> None:
+    def _handle_stdout_line(self, line: str) -> None:
         try:
             event = json.loads(line)
         except json.JSONDecodeError:
@@ -228,17 +194,12 @@ class CfdJob(QObject):
             self.message_received.emit(self._stderr_buffer.rstrip("\r"))
             self._stderr_buffer = ""
 
-    def _on_error(self,
-                  error: QProcess.ProcessError
-        ) -> None:
+    def _on_error(self, error: QProcess.ProcessError) -> None:
         self._failure_message = self.process.errorString()
         if error == QProcess.ProcessError.FailedToStart:
             self._finish_failed(self._failure_message)
 
-    def _on_finished(self,
-                     exit_code: int,
-                     exit_status: QProcess.ExitStatus
-        ) -> None:
+    def _on_finished(self, exit_code: int, exit_status: QProcess.ExitStatus) -> None:
         self._flush_buffers()
         if self._terminal_emitted:
             return
@@ -256,9 +217,7 @@ class CfdJob(QObject):
         self._set_state(CfdJobState.COMPLETED)
         self.completed.emit(self._result_path)
 
-    def _finish_failed(self,
-                       message: str
-        ) -> None:
+    def _finish_failed(self, message: str) -> None:
         if self._terminal_emitted:
             return
         self._terminal_emitted = True
