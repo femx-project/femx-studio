@@ -28,6 +28,8 @@ def test_generates_labeled_tetrahedral_mesh(
         "outlet": 3,
     }
     assert generated.volume_physical_tag == 1
+    assert generated.minimum_edge_length is not None
+    assert generated.minimum_edge_length > 0.0
 
     header = output.read_text(encoding="utf-8").splitlines()[:12]
     assert header[:3] == ["$MeshFormat", "4.1 0 8", "$EndMeshFormat"]

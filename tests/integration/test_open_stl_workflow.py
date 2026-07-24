@@ -27,7 +27,7 @@ def test_open_stl_can_be_capped_and_meshed(tmp_path: Path) -> None:
     )
     assert capped.validation.is_valid_for_meshing
     assert generated.boundary_element_counts == {
-        "wall": 48,
+        "boundary_1": 48,
         "inlet": capped.cap_triangle_counts[capped.created_boundary_ids[0]],
         "outlet": capped.cap_triangle_counts[capped.created_boundary_ids[1]],
     }

@@ -24,9 +24,7 @@ class ImportPanel(QWidget):
     browse_requested = Signal()
     import_requested = Signal(str, str)
 
-    def __init__(self,
-                 parent: QWidget | None = None
-        ) -> None:
+    def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("importPanel")
 
@@ -35,7 +33,7 @@ class ImportPanel(QWidget):
 
         self.path_edit = QLineEdit()
         self.path_edit.setObjectName("sourcePathEdit")
-        self.path_edit.setPlaceholderText("Select an STL or PLY file")
+        self.path_edit.setPlaceholderText("Select an STL, PLY, or Gmsh MSH file")
 
         self.browse_button = QPushButton("Browse…")
         self.browse_button.setObjectName("browseButton")
@@ -54,7 +52,8 @@ class ImportPanel(QWidget):
         self.unit_combo.setObjectName("lengthUnitCombo")
         self.unit_combo.addItems(("mm", "cm", "m"))
         self.unit_combo.setToolTip(
-            "STL and PLY coordinates have no built-in length unit. "
+            "STL, PLY, and Gmsh MSH coordinates have no reliable built-in "
+            "length unit. "
             "Choose how their stored coordinate values should be interpreted."
         )
 
@@ -106,14 +105,10 @@ class ImportPanel(QWidget):
     def length_unit(self) -> str:
         return self.unit_combo.currentText()
 
-    def set_source_path(self,
-                        path: str
-        ) -> None:
+    def set_source_path(self, path: str) -> None:
         self.path_edit.setText(path)
 
-    def set_summary(self,
-                    summary: SurfaceSummary
-        ) -> None:
+    def set_summary(self, summary: SurfaceSummary) -> None:
         unit = summary.length_unit
         dimensions = " × ".join(f"{value:.6g}" for value in summary.dimensions)
         self.points_value.setText(f"{summary.num_points:,}")

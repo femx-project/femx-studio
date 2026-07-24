@@ -6,7 +6,6 @@ from pathlib import Path
 
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
-    QDoubleSpinBox,
     QFormLayout,
     QHBoxLayout,
     QLabel,
@@ -16,6 +15,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from studio.gui.compact_spin_box import CompactDoubleSpinBox
 from studio.meshing import GmshMeshSummary
 from studio.model import SurfaceModel
 from studio.processing import SurfaceValidationReport
@@ -27,9 +27,7 @@ class MeshingPanel(QWidget):
     browse_requested = Signal()
     generate_requested = Signal(str, object)
 
-    def __init__(self,
-                 parent: QWidget | None = None
-        ) -> None:
+    def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("meshingPanel")
         self._ready_for_meshing = False
@@ -55,7 +53,7 @@ class MeshingPanel(QWidget):
         output_layout.addWidget(self.output_edit, 1)
         output_layout.addWidget(self.browse_button)
 
-        self.target_size_spin = QDoubleSpinBox()
+        self.target_size_spin = CompactDoubleSpinBox()
         self.target_size_spin.setObjectName("meshTargetSizeSpin")
         self.target_size_spin.setDecimals(6)
         self.target_size_spin.setRange(0.0, 1.0e12)
@@ -86,27 +84,19 @@ class MeshingPanel(QWidget):
         value = self.target_size_spin.value()
         return value if value > 0.0 else None
 
-    def set_source_path(self,
-                        source_path: str
-        ) -> None:
+    def set_source_path(self, source_path: str) -> None:
         self.set_output_path(str(Path(source_path).with_suffix(".msh")))
 
-    def set_output_path(self,
-                        output_path: str
-        ) -> None:
+    def set_output_path(self, output_path: str) -> None:
         self.output_edit.setText(output_path)
 
-    def set_surface(self,
-                    surface: SurfaceModel
-        ) -> None:
+    def set_surface(self, surface: SurfaceModel) -> None:
         self.target_size_spin.setSuffix(f" {surface.length_unit}")
         self._ready_for_meshing = False
         self.status_value.setText("Surface requires validation")
         self._update_generate_enabled()
 
-    def set_validation(self,
-                       report: SurfaceValidationReport
-        ) -> None:
+    def set_validation(self, report: SurfaceValidationReport) -> None:
         self._ready_for_meshing = report.is_valid_for_meshing
         if self._ready_for_meshing:
             self.status_value.setText("Ready to generate a tetrahedral mesh")
@@ -114,9 +104,7 @@ class MeshingPanel(QWidget):
             self.status_value.setText("Resolve surface validation issues first")
         self._update_generate_enabled()
 
-    def set_busy(self,
-                 busy: bool
-        ) -> None:
+    def set_busy(self, busy: bool) -> None:
         self._busy = busy
         self.output_edit.setEnabled(not busy)
         self.browse_button.setEnabled(not busy)
@@ -125,17 +113,14 @@ class MeshingPanel(QWidget):
             self.status_value.setText("Generating volume mesh…")
         self._update_generate_enabled()
 
-    def set_generated_summary(self,
-                              summary: GmshMeshSummary
-        ) -> None:
+    def set_generated_summary(self, summary: GmshMeshSummary) -> None:
         self.status_value.setText(
-            f"Wrote {summary.num_tetrahedra:,} tetrahedra and "
-            f"{summary.num_nodes:,} nodes to {summary.output_path.name}"
+            f"{summary.output_path.name}: "
+            f"{summary.num_tetrahedra:,} tetrahedra and "
+            f"{summary.num_nodes:,} nodes"
         )
 
-    def set_error(self,
-                  message: str
-        ) -> None:
+    def set_error(self, message: str) -> None:
         self.status_value.setText(message)
 
     def _update_generate_enabled(self) -> None:

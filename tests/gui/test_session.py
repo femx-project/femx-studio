@@ -8,7 +8,13 @@ from PySide6.QtTest import QSignalSpy
 from vtk import vtkPLYWriter, vtkSTLWriter
 
 from studio.gui import StudioSession
-from studio.model import BoundarySource, BoundaryType
+from studio.meshing import MeshOptions, generate_mesh
+from studio.model import (
+    BoundarySource,
+    CfdBoundaryCondition,
+    CfdBoundaryConditionKind,
+    CfdSetup,
+)
 from tests.helpers import capped_cylinder_surface, open_cylinder_surface
 
 
@@ -68,10 +74,34 @@ def test_load_surface_dispatches_ply(tmp_path: Path) -> None:
     assert session.validation.is_valid_for_meshing
 
 
+def test_load_surface_dispatches_gmsh_mesh_and_publishes_it(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "vessel.msh"
+    generate_mesh(
+        capped_cylinder_surface(resolution=12),
+        path,
+        MeshOptions(target_size=0.4),
+    )
+    session = StudioSession()
+    mesh_spy = QSignalSpy(session.mesh_generated)
+
+    surface = session.load_surface(path, "mm")
+
+    assert session.surface is surface
+    assert {boundary.name for boundary in surface.boundaries.values()} == {
+        "wall",
+        "inlet",
+        "outlet",
+    }
+    assert mesh_spy.count() == 1
+    assert mesh_spy.at(0)[0].output_path == path.resolve()
+
+
 def test_load_surface_rejects_unsupported_extension(tmp_path: Path) -> None:
     session = StudioSession()
 
-    with pytest.raises(ValueError, match=r"expected \.stl or \.ply"):
+    with pytest.raises(ValueError, match=r"expected \.stl, \.ply, or \.msh"):
         session.load_surface(tmp_path / "vessel.obj")
 
 
@@ -143,7 +173,7 @@ def test_detects_and_caps_openings_as_one_session_transition(
 
     result = session.cap_detected_openings()
 
-    assert result.created_boundary_ids == (1, 2)
+    assert result.created_boundary_ids == (2, 3)
     assert session.surface is result.surface
     assert session.openings == ()
     assert session.validation is result.validation
@@ -152,18 +182,17 @@ def test_detects_and_caps_openings_as_one_session_transition(
     assert openings_spy.count() == 2
 
     surface_before_edit = session.surface
-    updated = session.update_boundary(1, "inlet", BoundaryType.INLET)
+    updated = session.update_boundary(2, "main_inlet")
 
-    assert updated.boundary_id == 1
-    assert updated.name == "inlet"
-    assert updated.kind is BoundaryType.INLET
+    assert updated.boundary_id == 2
+    assert updated.name == "main_inlet"
     assert session.surface.poly_data is surface_before_edit.poly_data
-    assert session.surface.boundaries[2].name == "boundary_2"
+    assert session.surface.boundaries[3].name == "boundary_3"
 
     with pytest.raises(ValueError, match="unique"):
-        session.update_boundary(2, "inlet", BoundaryType.OUTLET)
+        session.update_boundary(3, "main_inlet")
 
-    assert session.surface.boundaries[2].name == "boundary_2"
+    assert session.surface.boundaries[3].name == "boundary_3"
 
 
 def test_applies_caps_and_undoes_plane_cut(tmp_path: Path) -> None:
@@ -246,7 +275,15 @@ def test_saves_and_restores_an_edited_project_without_the_source_file(
         origin=(0.0, 0.0, 1.0),
         normal=(0.0, 0.0, 1.0),
     )
-    session.update_boundary(0, "vessel_wall", BoundaryType.WALL)
+    session.update_boundary(1, "vessel_wall")
+    cfd_setup = CfdSetup(
+        density=1000.0,
+        mpi_processes=4,
+        boundary_conditions=(
+            CfdBoundaryCondition(1, CfdBoundaryConditionKind.NO_SLIP),
+        ),
+    )
+    session.set_cfd_setup(cfd_setup)
     saved_points = cut.surface.points().copy()
     dirty_spy = QSignalSpy(session.dirty_changed)
 
@@ -265,7 +302,8 @@ def test_saves_and_restores_an_edited_project_without_the_source_file(
     assert restored_session.source_path == source_path.resolve()
     assert not restored_session.is_dirty
     assert restored.length_unit == "cm"
-    assert restored.boundaries[0].name == "vessel_wall"
+    assert restored.boundaries[1].name == "vessel_wall"
+    assert restored_session.cfd_setup == cfd_setup
     np.testing.assert_allclose(restored.points(), saved_points)
     assert len(restored_session.openings) == 1
 
@@ -288,8 +326,7 @@ def test_project_save_records_undetected_original_openings(tmp_path: Path) -> No
     assert len(restored_session.openings) == 2
     capped = restored_session.cap_detected_openings()
     assert all(
-        capped.surface.boundaries[boundary_id].source
-        is BoundarySource.ORIGINAL_OPENING
+        capped.surface.boundaries[boundary_id].source is BoundarySource.ORIGINAL_OPENING
         for boundary_id in capped.created_boundary_ids
     )
 

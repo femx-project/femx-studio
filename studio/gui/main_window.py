@@ -4,7 +4,17 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QFileInfo, QPointF, QSize, Qt, Signal
+from PySide6.QtCore import (
+    QEvent,
+    QFileInfo,
+    QPointF,
+    QProcess,
+    QSettings,
+    QSize,
+    QTimer,
+    Qt,
+    Signal,
+)
 from PySide6.QtGui import (
     QAction,
     QActionGroup,
@@ -23,19 +33,25 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
+    QDialogButtonBox,
     QFileDialog,
     QFileIconProvider,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QListView,
     QMainWindow,
     QMenuBar,
     QMessageBox,
     QPlainTextEdit,
+    QProxyStyle,
+    QPushButton,
     QScrollArea,
     QSizePolicy,
     QSplitter,
     QStackedWidget,
+    QStyle,
+    QStyleOption,
     QTabBar,
     QToolButton,
     QTreeView,
@@ -47,6 +63,8 @@ from PySide6.QtWidgets import (
 
 from studio.gui.panels import (
     BoundaryPanel,
+    CfdPanel,
+    CfdPanelPage,
     CutPanel,
     ImportPanel,
     MeshDisplayPanel,
@@ -54,6 +72,16 @@ from studio.gui.panels import (
     OpeningsPanel,
     RemeshPanel,
     ValidationPanel,
+)
+from studio.integration import (
+    CfdFlowSeries,
+    CfdJob,
+    CfdJobFiles,
+    CfdRuntime,
+    CfdRuntimeError,
+    CfdRuntimeLocator,
+    load_cfd_result,
+    write_cfd_job,
 )
 from studio.gui.property_section import PropertySection
 from studio.gui.session import StudioSession
@@ -80,15 +108,82 @@ from studio.project import PROJECT_EXTENSION
 _PAGE_ROLE = int(Qt.ItemDataRole.UserRole)
 _WORKSPACE_ROLE = _PAGE_ROLE + 1
 _BOUNDARY_ID_ROLE = _PAGE_ROLE + 2
+_CFD_SECTION_ROLE = _BOUNDARY_ID_ROLE + 1
 
 _GEOMETRY_PAGE = 0
 _SURFACE_MESH_PAGE = 1
 _BOUNDARIES_PAGE = 2
 _VOLUME_MESH_PAGE = 3
-_CUT_PLANE_PAGE = 4
+_CFD_PAGE = 4
+_CUT_PLANE_PAGE = 5
 
 _MODEL_WORKSPACE = 0
 _MESH_WORKSPACE = 1
+_CFD_WORKSPACE = 2
+
+
+class _ConnectedProjectTreeStyle(QProxyStyle):
+    """Draw compact vertical hierarchy guides around branch indicators."""
+
+    def drawPrimitive(
+        self,
+        element: QStyle.PrimitiveElement,
+        option: QStyleOption,
+        painter: QPainter,
+        widget: QWidget | None = None,
+    ) -> None:
+        if element == QStyle.PrimitiveElement.PE_IndicatorBranch:
+            state = option.state
+            item = bool(state & QStyle.StateFlag.State_Item)
+            sibling = bool(state & QStyle.StateFlag.State_Sibling)
+            children = bool(state & QStyle.StateFlag.State_Children)
+            if item or sibling:
+                color = option.palette.color(QPalette.ColorRole.Text)
+                color.setAlpha(72)
+                pen = QPen(color, 1.0)
+                pen.setCosmetic(True)
+                center = option.rect.center()
+                guide_x = center.x()
+                indicator_gap = 7
+                painter.save()
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+                painter.setPen(pen)
+                if children:
+                    painter.drawLine(
+                        guide_x,
+                        option.rect.top(),
+                        guide_x,
+                        center.y() - indicator_gap,
+                    )
+                    if sibling:
+                        painter.drawLine(
+                            guide_x,
+                            center.y() + indicator_gap,
+                            guide_x,
+                            option.rect.bottom(),
+                        )
+                elif sibling:
+                    painter.drawLine(
+                        guide_x,
+                        option.rect.top(),
+                        guide_x,
+                        option.rect.bottom(),
+                    )
+                elif item:
+                    painter.drawLine(
+                        guide_x,
+                        option.rect.top(),
+                        guide_x,
+                        center.y(),
+                    )
+                painter.restore()
+            indicator_option = QStyleOption(option)
+            indicator_option.state &= ~(
+                QStyle.StateFlag.State_Item | QStyle.StateFlag.State_Sibling
+            )
+            super().drawPrimitive(element, indicator_option, painter, widget)
+            return
+        super().drawPrimitive(element, option, painter, widget)
 
 
 def _project_icon(kind: str) -> QIcon:
@@ -98,16 +193,17 @@ def _project_icon(kind: str) -> QIcon:
         "geometry": "geometry.svg",
         "boundaries": "boundary.svg",
         "mesh": "mesh.svg",
+        "simulation": "simulation.svg",
     }
     if kind not in filenames:
         raise ValueError(f"unknown project icon kind: {kind}")
-    icon_path = Path(__file__).resolve().parents[1] / "assets" / "icons" / filenames[kind]
+    icon_path = (
+        Path(__file__).resolve().parents[1] / "assets" / "icons" / filenames[kind]
+    )
     return QIcon(str(icon_path))
 
 
-def _file_dialog_icon(kind: str,
-                      color: QColor
-        ) -> QIcon:
+def _file_dialog_icon(kind: str, color: QColor) -> QIcon:
     """Draw one compact file-dialog icon in the active theme color."""
 
     chevrons = {
@@ -202,15 +298,11 @@ def _file_dialog_icon(kind: str,
 class _MonochromeFileIconProvider(QFileIconProvider):
     """Supply theme-aware icons for file-dialog locations and entries."""
 
-    def __init__(self,
-                 color: QColor
-        ) -> None:
+    def __init__(self, color: QColor) -> None:
         super().__init__()
         self._color = QColor(color)
 
-    def icon(self,
-             icon_type_or_info
-        ) -> QIcon:
+    def icon(self, icon_type_or_info) -> QIcon:
         if isinstance(icon_type_or_info, QFileInfo):
             kind = "folder" if icon_type_or_info.isDir() else "file"
         elif icon_type_or_info in (
@@ -260,16 +352,224 @@ def _configure_file_dialog(dialog: QFileDialog) -> None:
     )
 
 
+class _CfdRuntimeDialog(QDialog):
+    """Configure one application-wide femx-forward override."""
+
+    def __init__(
+        self, locator: CfdRuntimeLocator, parent: QWidget | None = None
+    ) -> None:
+        super().__init__(parent)
+        self.locator = locator
+        self._test_process: QProcess | None = None
+        self._runtime_under_test: CfdRuntime | None = None
+        self._test_timer = QTimer(self)
+        self._test_timer.setSingleShot(True)
+        self._test_timer.timeout.connect(self._test_timed_out)
+        self.setObjectName("cfdRuntimeDialog")
+        self.setWindowTitle("CFD Runtime")
+        self.setMinimumWidth(540)
+
+        introduction = QLabel(
+            "Studio detects a bundled, PATH-based, or neighboring Conda "
+            "femx-forward automatically. Select an executable only when "
+            "automatic detection is unavailable or you want to override it."
+        )
+        introduction.setWordWrap(True)
+
+        self.executable_edit = QLineEdit(locator.configured_executable)
+        self.executable_edit.setObjectName("cfdRuntimeExecutableEdit")
+        self.executable_edit.setPlaceholderText("Automatic detection")
+        self.browse_button = QPushButton("Browse…")
+        self.browse_button.setObjectName("browseCfdRuntimeButton")
+        self.browse_button.clicked.connect(self._browse)
+        executable_layout = QHBoxLayout()
+        executable_layout.setContentsMargins(0, 0, 0, 0)
+        executable_layout.addWidget(self.executable_edit, 1)
+        executable_layout.addWidget(self.browse_button)
+
+        self.status_value = QLabel()
+        self.status_value.setObjectName("cfdRuntimeStatus")
+        self.status_value.setWordWrap(True)
+
+        self.test_button = QPushButton("Test")
+        self.test_button.setObjectName("testCfdRuntimeButton")
+        self.test_button.clicked.connect(self._test_runtime)
+        self.automatic_button = QPushButton("Use automatic detection")
+        self.automatic_button.setObjectName("automaticCfdRuntimeButton")
+        self.automatic_button.clicked.connect(self._use_automatic)
+        tools_layout = QHBoxLayout()
+        tools_layout.addWidget(self.test_button)
+        tools_layout.addWidget(self.automatic_button)
+        tools_layout.addStretch(1)
+
+        self.executable_label = QLabel("Executable")
+        self.executable_label.setObjectName("cfdRuntimeFieldLabel")
+        self.status_label = QLabel("Status")
+        self.status_label.setObjectName("cfdRuntimeFieldLabel")
+
+        self.buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(introduction)
+        layout.addWidget(self.executable_label)
+        layout.addLayout(executable_layout)
+        layout.addWidget(self.status_label)
+        layout.addWidget(self.status_value)
+        layout.addLayout(tools_layout)
+        layout.addWidget(self.buttons)
+        self.executable_edit.textChanged.connect(self._refresh_status)
+        self._refresh_status()
+        self.window_title_bar, self.window_frame_controller = (
+            install_dialog_window_frame(self)
+        )
+
+    def _candidate_runtime(self) -> CfdRuntime:
+        executable = self.executable_edit.text().strip()
+        if executable:
+            return self.locator.runtime_from(executable, "application settings")
+        environment_runtime = self.locator.resolve_environment_override()
+        if environment_runtime is not None:
+            return environment_runtime
+        return self.locator.resolve_automatic()
+
+    def _refresh_status(self, *_args: object) -> None:
+        try:
+            runtime = self._candidate_runtime()
+        except CfdRuntimeError as error:
+            self.status_value.setText(str(error))
+            return
+        self.status_value.setText(
+            f"Detected {runtime.forward_executable} ({runtime.source})"
+        )
+
+    def _browse(self) -> None:
+        current = Path(self.executable_edit.text().strip()).expanduser()
+        initial = current.parent if current.name else Path.home()
+        dialog = QFileDialog(
+            self,
+            "Select femx-forward",
+            str(initial),
+            "femx-forward executable (femx-forward femx-forward.exe);;All files (*)",
+        )
+        dialog.setFileMode(QFileDialog.FileMode.ExistingFile)
+        dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptOpen)
+        _configure_file_dialog(dialog)
+        accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        selected_files = dialog.selectedFiles() if accepted else []
+        dialog.deleteLater()
+        if selected_files:
+            self.executable_edit.setText(selected_files[0])
+
+    def _use_automatic(self) -> None:
+        self.executable_edit.clear()
+        try:
+            runtime = self._candidate_runtime()
+        except CfdRuntimeError as error:
+            self.status_value.setText(f"Automatic detection failed: {error}")
+            return
+        self.status_value.setText(
+            f"Automatic detection found {runtime.forward_executable} "
+            f"({runtime.source}). Click OK to use it."
+        )
+
+    def _test_runtime(self) -> None:
+        if self._test_process is not None:
+            return
+        try:
+            runtime = self._candidate_runtime()
+        except CfdRuntimeError as error:
+            self.status_value.setText(f"Test unavailable: {error}")
+            return
+        process = QProcess(self)
+        self._test_process = process
+        self._runtime_under_test = runtime
+        process.errorOccurred.connect(self._test_process_error)
+        process.finished.connect(self._test_finished)
+        self.test_button.setEnabled(False)
+        self.automatic_button.setEnabled(False)
+        self.status_value.setText(f"Testing {runtime.forward_executable}…")
+        self._test_timer.start(5000)
+        process.start(str(runtime.forward_executable), ["--help"])
+
+    def _complete_runtime_test(self, message: str) -> None:
+        process = self._test_process
+        self._test_process = None
+        self._runtime_under_test = None
+        self._test_timer.stop()
+        self.test_button.setEnabled(True)
+        self.automatic_button.setEnabled(True)
+        self.status_value.setText(message)
+        if process is not None:
+            process.deleteLater()
+
+    def _test_process_error(self, error: QProcess.ProcessError) -> None:
+        if self._test_process is None:
+            return
+        if error is QProcess.ProcessError.FailedToStart:
+            message = "Could not start femx-forward"
+        elif error is QProcess.ProcessError.Crashed:
+            message = "femx-forward terminated unexpectedly"
+        else:
+            message = f"femx-forward test failed: {error.name}"
+        self._complete_runtime_test(message)
+
+    def _test_finished(
+        self,
+        exit_code: int,
+        exit_status: QProcess.ExitStatus,
+    ) -> None:
+        if self._test_process is None:
+            return
+        runtime = self._runtime_under_test
+        if exit_status is not QProcess.ExitStatus.NormalExit:
+            self._complete_runtime_test("femx-forward terminated unexpectedly")
+        elif exit_code != 0:
+            self._complete_runtime_test(
+                f"femx-forward test failed with exit code {exit_code}"
+            )
+        elif runtime is None:
+            self._complete_runtime_test("femx-forward test completed")
+        else:
+            self._complete_runtime_test(
+                f"femx-forward is available at {runtime.forward_executable}"
+            )
+
+    def _test_timed_out(self) -> None:
+        process = self._test_process
+        if process is None:
+            return
+        process.blockSignals(True)
+        process.kill()
+        self._complete_runtime_test("femx-forward test timed out")
+
+    def accept(self) -> None:
+        try:
+            self.locator.set_configured_executable(
+                self.executable_edit.text().strip() or None
+            )
+        except CfdRuntimeError as error:
+            self.status_value.setText(str(error))
+            return
+        super().accept()
+
+
 class MainWindow(QMainWindow):
     """Compose workflow panels and the central VTK surface view."""
 
     theme_changed = Signal(str)
 
-    def __init__(self,
-                 session: StudioSession | None = None,
-                 parent: QWidget | None = None,
-                 theme: StudioTheme | str = DEFAULT_THEME
-        ) -> None:
+    def __init__(
+        self,
+        session: StudioSession | None = None,
+        parent: QWidget | None = None,
+        theme: StudioTheme | str = DEFAULT_THEME,
+        settings: QSettings | None = None,
+        cfd_runtime_locator: CfdRuntimeLocator | None = None,
+    ) -> None:
         super().__init__(parent)
         self.current_theme = coerce_theme(theme)
         self.setObjectName("mainWindow")
@@ -278,6 +578,14 @@ class MainWindow(QMainWindow):
         self._set_initial_window_geometry()
         self._build_window_chrome()
 
+        self.settings = (
+            settings if settings is not None else QSettings("femx", "femx-studio")
+        )
+        self.cfd_runtime_locator = (
+            cfd_runtime_locator
+            if cfd_runtime_locator is not None
+            else CfdRuntimeLocator(self.settings)
+        )
         self.session = session or StudioSession(self)
         self.import_panel = ImportPanel()
         self.validation_panel = ValidationPanel()
@@ -287,6 +595,10 @@ class MainWindow(QMainWindow):
         self.mesh_display_panel = MeshDisplayPanel()
         self.remesh_panel = RemeshPanel()
         self.meshing_panel = MeshingPanel()
+        self.cfd_panel = CfdPanel()
+        self.cfd_job = CfdJob(parent=self)
+        self.cfd_job_files: CfdJobFiles | None = None
+        self.cfd_flow_series: CfdFlowSeries | None = None
         self.vtk_view = VtkSurfaceView()
         self._cut_undo_available = False
         for panel in (
@@ -298,6 +610,7 @@ class MainWindow(QMainWindow):
             self.mesh_display_panel,
             self.remesh_panel,
             self.meshing_panel,
+            self.cfd_panel,
         ):
             panel.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
             panel_layout = panel.layout()
@@ -307,8 +620,10 @@ class MainWindow(QMainWindow):
 
         self._build_central_widget()
         self._build_actions()
+        self._refresh_cfd_runtime_status()
         self.set_theme(self.current_theme, emit_change=False)
         self._connect_session()
+        self._connect_cfd_job()
         self._update_document_title()
         self._show_status_message("Ready")
         self.statusBar().setSizeGripEnabled(False)
@@ -362,6 +677,7 @@ class MainWindow(QMainWindow):
         self.workspace_tabs.setExpanding(False)
         self.workspace_tabs.addTab("Model")
         self.workspace_tabs.addTab("Mesh")
+        self.workspace_tabs.addTab("CFD")
         workspace_layout.addWidget(workspace_label)
         workspace_layout.addWidget(
             self.workspace_tabs,
@@ -372,8 +688,8 @@ class MainWindow(QMainWindow):
 
         self.project_pane = QWidget()
         self.project_pane.setObjectName("projectPane")
-        self.project_pane.setMinimumWidth(118)
-        self.project_pane.setMaximumWidth(158)
+        self.project_pane.setMinimumWidth(160)
+        self.project_pane.setMaximumWidth(230)
         project_layout = QVBoxLayout(self.project_pane)
         project_layout.setContentsMargins(4, 5, 4, 4)
         project_layout.setSpacing(3)
@@ -387,12 +703,15 @@ class MainWindow(QMainWindow):
         self.project_tree.setIndentation(12)
         self.project_tree.setIconSize(QSize(13, 13))
         self.project_tree.setUniformRowHeights(True)
+        self.project_tree_style = _ConnectedProjectTreeStyle()
+        self.project_tree_style.setParent(self.project_tree)
+        self.project_tree.setStyle(self.project_tree_style)
         project_layout.addWidget(project_title)
         project_layout.addWidget(self.project_tree, 1)
 
         self.properties_pane = QWidget()
         self.properties_pane.setObjectName("propertiesPane")
-        self.properties_pane.setMinimumWidth(285)
+        self.properties_pane.setMinimumWidth(190)
         self.properties_pane.setMaximumWidth(420)
         properties_layout = QVBoxLayout(self.properties_pane)
         properties_layout.setContentsMargins(0, 0, 0, 0)
@@ -411,8 +730,7 @@ class MainWindow(QMainWindow):
         heading_layout.addWidget(self.properties_page_title)
 
         self.properties_empty_state = QLabel(
-            "Select an item in the project tree\n"
-            "to edit its properties."
+            "Select an item in the project tree\nto edit its properties."
         )
         self.properties_empty_state.setObjectName("propertiesEmptyState")
         self.properties_empty_state.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -442,6 +760,13 @@ class MainWindow(QMainWindow):
             page, sections = self._property_page(definitions)
             self.property_sections[page_index] = sections
             self.properties_stack.addWidget(page)
+        self.cfd_scroll_area = QScrollArea()
+        self.cfd_scroll_area.setObjectName("propertiesScrollArea")
+        self.cfd_scroll_area.setWidgetResizable(True)
+        self.cfd_scroll_area.setFrameShape(QScrollArea.Shape.NoFrame)
+        self.cfd_scroll_area.setWidget(self.cfd_panel)
+        self.property_sections[_CFD_PAGE] = ()
+        self.properties_stack.addWidget(self.cfd_scroll_area)
         cut_page, cut_sections = self._property_page(
             (("Plane Cut", self.cut_panel.editor_widget),)
         )
@@ -516,10 +841,55 @@ class MainWindow(QMainWindow):
         self.mesh_item.addChild(self.volume_mesh_item)
         self.volume_mesh_output_item: QTreeWidgetItem | None = None
 
+        self.simulation_item = QTreeWidgetItem(("Simulation",))
+        self.simulation_item.setIcon(0, _project_icon("simulation"))
+        self._configure_project_item(
+            self.simulation_item,
+            _CFD_PAGE,
+            _CFD_WORKSPACE,
+        )
+        self.project_root_item.addChild(self.simulation_item)
+        self.cfd_case_item = QTreeWidgetItem(("Forward CFD",))
+        self._configure_project_item(
+            self.cfd_case_item,
+            _CFD_PAGE,
+            _CFD_WORKSPACE,
+        )
+        self.cfd_case_item.setData(
+            0,
+            _CFD_SECTION_ROLE,
+            CfdPanelPage.SETUP.value,
+        )
+        self.simulation_item.addChild(self.cfd_case_item)
+        self.cfd_page_items: dict[CfdPanelPage, QTreeWidgetItem] = {}
+        for page, title in (
+            (CfdPanelPage.SETUP, "Physics"),
+            (CfdPanelPage.BOUNDARIES, "Boundary Conditions"),
+            (CfdPanelPage.SOLVER, "Solver"),
+            (CfdPanelPage.RUN, "Run"),
+            (CfdPanelPage.RESULTS, "Results"),
+        ):
+            item = QTreeWidgetItem((title,))
+            self._configure_project_item(
+                item,
+                _CFD_PAGE,
+                _CFD_WORKSPACE,
+            )
+            item.setData(0, _CFD_SECTION_ROLE, page.value)
+            self.cfd_case_item.addChild(item)
+            self.cfd_page_items[page] = item
+        self.cfd_setup_item = self.cfd_page_items[CfdPanelPage.SETUP]
+        self.cfd_boundaries_item = self.cfd_page_items[CfdPanelPage.BOUNDARIES]
+        self.cfd_solver_item = self.cfd_page_items[CfdPanelPage.SOLVER]
+        self.cfd_run_item = self.cfd_page_items[CfdPanelPage.RUN]
+        self.cfd_results_item = self.cfd_page_items[CfdPanelPage.RESULTS]
+        self.cfd_result_item: QTreeWidgetItem | None = None
+
         self.project_root_item.setExpanded(True)
         self.geometry_item.setExpanded(False)
         self.boundaries_item.setExpanded(False)
         self.mesh_item.setExpanded(False)
+        self.simulation_item.setExpanded(False)
 
         self.project_tree.currentItemChanged.connect(self._show_property_page)
         self.workspace_tabs.currentChanged.connect(self._switch_workspace)
@@ -540,7 +910,7 @@ class MainWindow(QMainWindow):
         self.main_splitter.setStretchFactor(2, 0)
         for index in range(3):
             self.main_splitter.setCollapsible(index, False)
-        self.main_splitter.setSizes((132, 778, 290))
+        self.main_splitter.setSizes((180, 710, 310))
 
         self.activity_panel = QWidget()
         self.activity_panel.setObjectName("activityPanel")
@@ -590,18 +960,17 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(workspace)
 
     @staticmethod
-    def _configure_project_item(item: QTreeWidgetItem,
-                                page_index: int,
-                                workspace_index: int
-        ) -> None:
+    def _configure_project_item(
+        item: QTreeWidgetItem, page_index: int, workspace_index: int
+    ) -> None:
         """Associate one project object with its contextual property page."""
 
         item.setData(0, _PAGE_ROLE, page_index)
         item.setData(0, _WORKSPACE_ROLE, workspace_index)
 
-    def _property_page(self,
-                       definitions: tuple[tuple[str, QWidget], ...]
-        ) -> tuple[QScrollArea, tuple[PropertySection, ...]]:
+    def _property_page(
+        self, definitions: tuple[tuple[str, QWidget], ...]
+    ) -> tuple[QScrollArea, tuple[PropertySection, ...]]:
         """Wrap one group of existing controls in a scrollable property page."""
 
         page = QWidget()
@@ -624,10 +993,9 @@ class MainWindow(QMainWindow):
         scroll_area.setWidget(page)
         return scroll_area, sections
 
-    def _show_property_page(self,
-                            current: QTreeWidgetItem | None,
-                            _previous: QTreeWidgetItem | None
-        ) -> None:
+    def _show_property_page(
+        self, current: QTreeWidgetItem | None, _previous: QTreeWidgetItem | None
+    ) -> None:
         """Show the property page represented by the selected project item."""
 
         if current is None:
@@ -644,6 +1012,12 @@ class MainWindow(QMainWindow):
         self.properties_empty_state.setVisible(False)
         self.properties_stack.setVisible(True)
         self.properties_page_title.setText(current.text(0))
+        if page_index == _CFD_PAGE:
+            cfd_page = current.data(0, _CFD_SECTION_ROLE)
+            if isinstance(cfd_page, str):
+                self.cfd_panel.set_page(cfd_page)
+            self._scroll_cfd_page_to_top()
+            QTimer.singleShot(0, self._scroll_cfd_page_to_top)
         workspace_index = current.data(0, _WORKSPACE_ROLE)
         if (
             isinstance(workspace_index, int)
@@ -659,9 +1033,12 @@ class MainWindow(QMainWindow):
         elif self.boundary_panel.selected_boundary_id is not None:
             self.boundary_panel.select_boundary(None)
 
-    def _set_cut_task_active(self,
-                             active: bool
-        ) -> None:
+    def _scroll_cfd_page_to_top(self) -> None:
+        """Reveal the beginning of a newly selected CFD property page."""
+
+        self.cfd_scroll_area.verticalScrollBar().setValue(0)
+
+    def _set_cut_task_active(self, active: bool) -> None:
         """Enter or leave the dedicated Cut Plane property page."""
 
         self.cut_panel.set_active(active)
@@ -673,9 +1050,7 @@ class MainWindow(QMainWindow):
             return
         self._show_property_page(self.project_tree.currentItem(), None)
 
-    def _sync_project_boundary_selection(self,
-                                         boundary_id: object
-        ) -> None:
+    def _sync_project_boundary_selection(self, boundary_id: object) -> None:
         """Keep table selections represented by the corresponding tree object."""
 
         if isinstance(boundary_id, int):
@@ -684,27 +1059,24 @@ class MainWindow(QMainWindow):
                 self.project_tree.setCurrentItem(item)
             return
         current = self.project_tree.currentItem()
-        if (
-            current is not None
-            and isinstance(current.data(0, _BOUNDARY_ID_ROLE), int)
-        ):
+        if current is not None and isinstance(current.data(0, _BOUNDARY_ID_ROLE), int):
             self.project_tree.setCurrentItem(self.boundaries_item)
 
-    def _switch_workspace(self,
-                          workspace_index: int
-        ) -> None:
+    def _switch_workspace(self, workspace_index: int) -> None:
         """Open the default project object for the selected workspace."""
 
         target = {
             _MODEL_WORKSPACE: self.geometry_item,
             _MESH_WORKSPACE: self.surface_mesh_item,
+            _CFD_WORKSPACE: self.cfd_setup_item,
         }.get(workspace_index)
         if target is not None:
+            if workspace_index == _CFD_WORKSPACE:
+                self.simulation_item.setExpanded(True)
+                self.cfd_case_item.setExpanded(True)
             self.project_tree.setCurrentItem(target)
 
-    def _set_activity_expanded(self,
-                               expanded: bool
-        ) -> None:
+    def _set_activity_expanded(self, expanded: bool) -> None:
         """Expand or collapse the persistent processing-message drawer."""
 
         self.activity_toggle.setArrowType(
@@ -712,18 +1084,14 @@ class MainWindow(QMainWindow):
         )
         self.activity_log.setVisible(expanded)
 
-    def _show_status_message(self,
-                             message: str
-        ) -> None:
+    def _show_status_message(self, message: str) -> None:
         """Show the latest message and retain it in the activity history."""
 
         self.statusBar().showMessage(message)
         self.activity_summary.setText(message)
         self.activity_log.appendPlainText(message)
 
-    def _update_project_source(self,
-                               source_path: str
-        ) -> None:
+    def _update_project_source(self, source_path: str) -> None:
         """Represent the loaded source as a project object."""
 
         path = Path(source_path)
@@ -733,12 +1101,11 @@ class MainWindow(QMainWindow):
         if self.volume_mesh_output_item is not None:
             self.volume_mesh_item.removeChild(self.volume_mesh_output_item)
             self.volume_mesh_output_item = None
+        self._clear_project_cfd_result()
         self.project_tree.setCurrentItem(self.source_surface_item)
         self._update_document_title()
 
-    def _update_project_path(self,
-                             project_path: object
-        ) -> None:
+    def _update_project_path(self, project_path: object) -> None:
         """Use the saved project name as the project hierarchy root."""
 
         if isinstance(project_path, Path):
@@ -748,9 +1115,7 @@ class MainWindow(QMainWindow):
             self.project_root_item.setToolTip(0, "")
         self._update_document_title()
 
-    def _update_document_title(self,
-                               *_args: object
-        ) -> None:
+    def _update_document_title(self, *_args: object) -> None:
         """Show the active document and an asterisk for unsaved changes."""
 
         document_path = self.session.project_path or self.session.source_path
@@ -760,14 +1125,13 @@ class MainWindow(QMainWindow):
         marker = "*" if self.session.is_dirty else ""
         self.setWindowTitle(f"{document_path.name}{marker} — femx-studio")
 
-    def _update_project_surface(self,
-                                surface: SurfaceModel
-        ) -> None:
+    def _update_project_surface(self, surface: SurfaceModel) -> None:
         """Refresh surface and boundary objects after a processing operation."""
 
         if self.volume_mesh_output_item is not None:
             self.volume_mesh_item.removeChild(self.volume_mesh_output_item)
             self.volume_mesh_output_item = None
+        self._clear_project_cfd_result()
         self.surface_mesh_item.setToolTip(
             0,
             f"{surface.num_triangles:,} surface triangles",
@@ -786,7 +1150,7 @@ class MainWindow(QMainWindow):
             item.setData(0, _BOUNDARY_ID_ROLE, boundary_id)
             item.setToolTip(
                 0,
-                f"ID {boundary_id} · {boundary.kind.value}",
+                f"Internal ID {boundary_id} · {boundary.source.value}",
             )
             self.boundaries_item.addChild(item)
             self._boundary_tree_items[boundary_id] = item
@@ -804,9 +1168,14 @@ class MainWindow(QMainWindow):
             )
         self.boundaries_item.setExpanded(True)
 
-    def _update_project_mesh(self,
-                             summary: GmshMeshSummary
-        ) -> None:
+    def _clear_project_cfd_result(self) -> None:
+        self.cfd_flow_series = None
+        self.cfd_panel.set_result_available(False)
+        if self.cfd_result_item is not None:
+            self.cfd_results_item.removeChild(self.cfd_result_item)
+            self.cfd_result_item = None
+
+    def _update_project_mesh(self, summary: GmshMeshSummary) -> None:
         """Add the generated volume mesh to the project hierarchy."""
 
         if self.volume_mesh_output_item is not None:
@@ -823,7 +1192,7 @@ class MainWindow(QMainWindow):
         self.volume_mesh_item.setExpanded(True)
 
     def _build_actions(self) -> None:
-        self.open_action = QAction("Open Surface…", self)
+        self.open_action = QAction("Open Surface or Mesh…", self)
         self.open_action.setObjectName("openSurfaceAction")
         self.open_action.setShortcut(QKeySequence.StandardKey.Open)
         self.open_action.triggered.connect(self._choose_surface)
@@ -872,6 +1241,10 @@ class MainWindow(QMainWindow):
         self.undo_cut_action.setEnabled(False)
         self.undo_cut_action.triggered.connect(self.undo_plane_cut)
 
+        self.cfd_runtime_action = QAction("CFD Runtime…", self)
+        self.cfd_runtime_action.setObjectName("cfdRuntimeAction")
+        self.cfd_runtime_action.triggered.connect(self.configure_cfd_runtime)
+
         file_menu = self.app_menu_bar.addMenu("File")
         file_menu.addAction(self.open_action)
         file_menu.addAction(self.open_project_action)
@@ -914,6 +1287,9 @@ class MainWindow(QMainWindow):
         self.view_menu.addSeparator()
         self.view_menu.addAction(self.mesh_edges_action)
 
+        settings_menu = self.app_menu_bar.addMenu("Settings")
+        settings_menu.addAction(self.cfd_runtime_action)
+
         self.import_panel.browse_requested.connect(self._choose_surface)
         self.import_panel.import_requested.connect(self.load_surface)
         self.openings_panel.detect_requested.connect(self.detect_openings)
@@ -926,6 +1302,33 @@ class MainWindow(QMainWindow):
         self.remesh_panel.undo_requested.connect(self.undo_surface_remesh)
         self.meshing_panel.browse_requested.connect(self._choose_mesh_output)
         self.meshing_panel.generate_requested.connect(self.generate_volume_mesh)
+        self.cfd_panel.browse_requested.connect(self._choose_cfd_job_directory)
+        self.cfd_panel.runtime_settings_requested.connect(self.configure_cfd_runtime)
+        self.cfd_panel.run_requested.connect(self.run_cfd)
+        self.cfd_panel.cancel_requested.connect(self.cfd_job.cancel)
+        self.cfd_panel.velocity_component_changed.connect(
+            self._set_cfd_velocity_component
+        )
+        self.cfd_panel.color_range_changed.connect(self._set_cfd_color_range)
+        self.cfd_panel.slice_changed.connect(self.vtk_view.set_flow_slice)
+        self.cfd_panel.slice_context_visibility_changed.connect(
+            self.vtk_view.set_flow_slice_context_visible
+        )
+        self.cfd_panel.slice_position_changed.connect(
+            self.vtk_view.set_flow_slice_position
+        )
+        self.cfd_panel.slice_smoothing_changed.connect(
+            self.vtk_view.set_flow_slice_smoothing
+        )
+        self.cfd_panel.slice_widget_visibility_changed.connect(
+            self.vtk_view.set_flow_slice_widget_visible
+        )
+        self.vtk_view.flow_slice_position_changed.connect(
+            self.cfd_panel.set_slice_position
+        )
+        self.cfd_panel.time_step_changed.connect(self._set_cfd_result_time_step)
+        self.cfd_panel.setup_changed.connect(self.session.set_cfd_setup)
+        self.cfd_panel.boundary_selected.connect(self.vtk_view.set_selected_boundary)
         self.mesh_display_panel.edges_visible_changed.connect(
             self.mesh_edges_action.setChecked
         )
@@ -933,11 +1336,7 @@ class MainWindow(QMainWindow):
             self.vtk_view.set_mesh_edge_width
         )
 
-    def set_theme(self,
-                  theme: StudioTheme | str,
-                  *,
-                  emit_change: bool = True
-        ) -> None:
+    def set_theme(self, theme: StudioTheme | str, *, emit_change: bool = True) -> None:
         """Apply one named widget and viewer theme to the running window."""
 
         selected_theme = coerce_theme(theme)
@@ -952,9 +1351,7 @@ class MainWindow(QMainWindow):
         if emit_change:
             self.theme_changed.emit(selected_theme.value)
 
-    def _set_mesh_edges_visible(self,
-                                visible: bool
-        ) -> None:
+    def _set_mesh_edges_visible(self, visible: bool) -> None:
         """Synchronize mesh-edge visibility across the menu and inspector."""
 
         self.vtk_view.set_mesh_edges_visible(visible)
@@ -963,12 +1360,15 @@ class MainWindow(QMainWindow):
     def _connect_session(self) -> None:
         self.session.source_changed.connect(self.import_panel.set_source_path)
         self.session.source_changed.connect(self.meshing_panel.set_source_path)
+        self.session.source_changed.connect(self.cfd_panel.set_source_path)
         self.session.source_changed.connect(self._update_project_source)
         self.session.project_path_changed.connect(self._update_project_path)
         self.session.dirty_changed.connect(self._update_document_title)
         self.session.surface_changed.connect(self.vtk_view.set_surface)
         self.session.surface_changed.connect(self._update_project_surface)
-        self.session.surface_changed.connect(lambda _surface: self.fit_action.setEnabled(True))
+        self.session.surface_changed.connect(
+            lambda _surface: self.fit_action.setEnabled(True)
+        )
         self.session.surface_changed.connect(
             lambda _surface: self.save_project_action.setEnabled(True)
         )
@@ -980,6 +1380,7 @@ class MainWindow(QMainWindow):
         self.session.surface_changed.connect(self.boundary_panel.set_surface)
         self.session.surface_changed.connect(self.remesh_panel.set_surface)
         self.session.surface_changed.connect(self.meshing_panel.set_surface)
+        self.session.surface_changed.connect(self.cfd_panel.set_surface)
         self.session.summary_changed.connect(self.import_panel.set_summary)
         self.session.validation_changed.connect(self.validation_panel.set_report)
         self.session.validation_changed.connect(self.meshing_panel.set_validation)
@@ -988,15 +1389,16 @@ class MainWindow(QMainWindow):
         self.session.boundaries_changed.connect(self.boundary_panel.set_surface)
         self.session.boundaries_changed.connect(self.vtk_view.update_boundary_metadata)
         self.session.boundaries_changed.connect(self._update_project_surface)
-        self.session.cut_undo_available_changed.connect(
-            self._set_cut_undo_available
-        )
+        self.session.boundaries_changed.connect(self.cfd_panel.set_surface)
+        self.session.cfd_setup_changed.connect(self.cfd_panel.set_setup)
+        self.session.cut_undo_available_changed.connect(self._set_cut_undo_available)
         self.session.remesh_undo_available_changed.connect(
             self.remesh_panel.set_undo_available
         )
         self.session.surface_remeshed.connect(self.remesh_panel.set_result)
         self.session.mesh_generated.connect(self.meshing_panel.set_generated_summary)
         self.session.mesh_generated.connect(self._update_project_mesh)
+        self.session.mesh_generated.connect(self.cfd_panel.set_mesh_summary)
         self.boundary_panel.selection_changed.connect(
             self.vtk_view.set_selected_boundary
         )
@@ -1006,9 +1408,14 @@ class MainWindow(QMainWindow):
         self.boundary_panel.update_requested.connect(self.update_boundary)
         self.session.status_message.connect(self._show_status_message)
 
-    def _set_cut_undo_available(self,
-                                available: bool
-        ) -> None:
+    def _connect_cfd_job(self) -> None:
+        self.cfd_job.progress_received.connect(self._handle_cfd_progress)
+        self.cfd_job.message_received.connect(self._handle_cfd_message)
+        self.cfd_job.completed.connect(self._handle_cfd_completed)
+        self.cfd_job.failed.connect(self._handle_cfd_failed)
+        self.cfd_job.canceled.connect(self._handle_cfd_canceled)
+
+    def _set_cut_undo_available(self, available: bool) -> None:
         """Track cut history while disabling Undo during an active preview."""
 
         self._cut_undo_available = available
@@ -1019,10 +1426,10 @@ class MainWindow(QMainWindow):
             return
         dialog = QFileDialog(
             self,
-            "Open surface",
+            "Open surface or volume mesh",
             "",
-            "Surface files (*.stl *.ply);;STL files (*.stl);;"
-            "PLY files (*.ply);;All files (*)",
+            "Geometry files (*.stl *.ply *.msh);;STL files (*.stl);;"
+            "PLY files (*.ply);;Gmsh meshes (*.msh);;All files (*)",
         )
         dialog.setFileMode(QFileDialog.FileMode.ExistingFile)
         dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptOpen)
@@ -1085,9 +1492,7 @@ class MainWindow(QMainWindow):
         path = Path(selected_files[0]).expanduser()
         return path if path.suffix else path.with_suffix(PROJECT_EXTENSION)
 
-    def _confirm_discard_changes(self,
-                                 pending_action: str
-        ) -> bool:
+    def _confirm_discard_changes(self, pending_action: str) -> bool:
         """Offer to save a dirty session before replacing or closing it."""
 
         if not self.session.is_dirty:
@@ -1105,13 +1510,10 @@ class MainWindow(QMainWindow):
             return self.save_project()
         return choice == QMessageBox.StandardButton.Discard
 
-    def changeEvent(self,
-                    event: QEvent
-        ) -> None:  # noqa: N802
+    def changeEvent(self, event: QEvent) -> None:  # noqa: N802
         super().changeEvent(event)
-        if (
-            event.type() == QEvent.Type.WindowStateChange
-            and hasattr(self, "window_title_bar")
+        if event.type() == QEvent.Type.WindowStateChange and hasattr(
+            self, "window_title_bar"
         ):
             self.window_title_bar.update_maximize_button()
 
@@ -1137,11 +1539,191 @@ class MainWindow(QMainWindow):
                 output = output.with_suffix(".msh")
             self.meshing_panel.set_output_path(str(output))
 
-    def load_surface(self,
-                     path: str,
-                     length_unit: str = "mm"
-        ) -> bool:
-        """Load a surface and report errors without terminating the GUI."""
+    def _choose_cfd_job_directory(self) -> None:
+        current = Path(self.cfd_panel.job_directory).expanduser()
+        initial = current if current.is_dir() else current.parent
+        dialog = QFileDialog(
+            self,
+            "Choose an empty CFD job directory",
+            str(initial),
+        )
+        dialog.setFileMode(QFileDialog.FileMode.Directory)
+        dialog.setOption(QFileDialog.Option.ShowDirsOnly, True)
+        dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptOpen)
+        _configure_file_dialog(dialog)
+        accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        selected_files = dialog.selectedFiles() if accepted else []
+        dialog.deleteLater()
+        if selected_files:
+            self.cfd_panel.job_edit.setText(selected_files[0])
+
+    def configure_cfd_runtime(self) -> bool:
+        """Open the application-wide CFD runtime preference."""
+
+        dialog = _CfdRuntimeDialog(self.cfd_runtime_locator, self)
+        accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        dialog.deleteLater()
+        self._refresh_cfd_runtime_status()
+        return accepted
+
+    def _refresh_cfd_runtime_status(self) -> None:
+        try:
+            runtime = self.cfd_runtime_locator.resolve()
+        except CfdRuntimeError as error:
+            self.cfd_panel.set_runtime_status(False, str(error))
+            return
+        self.cfd_panel.set_runtime_status(
+            True,
+            f"{runtime.source} · {runtime.forward_executable.name}",
+        )
+
+    def run_cfd(self) -> bool:
+        """Create a portable job and start femx-forward asynchronously."""
+
+        surface = self.session.surface
+        mesh = self.cfd_panel.mesh_summary
+        if surface is None or mesh is None:
+            self.cfd_panel.set_error("Generate a current volume mesh before CFD")
+            return False
+        try:
+            try:
+                runtime = self.cfd_runtime_locator.resolve()
+            except CfdRuntimeError as error:
+                self.cfd_panel.set_runtime_status(False, str(error))
+                self.cfd_panel.set_error(str(error))
+                if not self.configure_cfd_runtime():
+                    self._show_status_message("CFD solver was not configured")
+                    return False
+                runtime = self.cfd_runtime_locator.resolve()
+            self.cfd_panel.set_runtime_status(
+                True,
+                f"{runtime.source} · {runtime.forward_executable.name}",
+            )
+            setup = self.cfd_panel.options
+            files = write_cfd_job(
+                self.cfd_panel.job_directory,
+                surface,
+                mesh,
+                setup,
+            )
+            self.cfd_job.command = runtime.command(setup.mpi_processes)
+            self.cfd_job_files = files
+            self._clear_project_cfd_result()
+            self.cfd_panel.set_busy(True)
+            self.activity_toggle.setChecked(True)
+            self.simulation_item.setExpanded(True)
+            self.cfd_case_item.setExpanded(True)
+            self.project_tree.setCurrentItem(self.cfd_run_item)
+            self.cfd_job.start(files.case_path, files.result_path)
+        except Exception as error:
+            self.cfd_panel.set_error(str(error))
+            self._show_status_message("Could not start CFD")
+            return False
+        self._show_status_message(f"Started CFD job at {files.directory}")
+        return True
+
+    def _handle_cfd_progress(self, event: object) -> None:
+        if not isinstance(event, dict):
+            return
+        self.cfd_panel.set_progress(event)
+        if event.get("type") == "stage" and isinstance(event.get("message"), str):
+            self._show_status_message(str(event["message"]))
+
+    def _handle_cfd_message(self, message: str) -> None:
+        self.activity_log.appendPlainText(message)
+
+    def _handle_cfd_completed(self, result_path: object) -> None:
+        if not isinstance(result_path, (str, Path)):
+            self._handle_cfd_failed("CFD returned an invalid result path")
+            return
+        try:
+            result = load_cfd_result(result_path)
+        except Exception as error:
+            self._handle_cfd_failed(str(error))
+            return
+
+        self.cfd_panel.set_completed(result.flow_path)
+        self.cfd_result_item = QTreeWidgetItem((result.flow_path.name,))
+        self._configure_project_item(
+            self.cfd_result_item,
+            _CFD_PAGE,
+            _CFD_WORKSPACE,
+        )
+        self.cfd_result_item.setData(
+            0,
+            _CFD_SECTION_ROLE,
+            CfdPanelPage.RESULTS.value,
+        )
+        self.cfd_result_item.setToolTip(0, str(result.flow_path))
+        self.cfd_results_item.addChild(self.cfd_result_item)
+        self.simulation_item.setExpanded(True)
+        self.cfd_case_item.setExpanded(True)
+        self.cfd_results_item.setExpanded(True)
+        self.project_tree.setCurrentItem(self.cfd_result_item)
+        try:
+            series = CfdFlowSeries(result.flow_path)
+            flow = series.read_step(-1)
+            length_unit = (
+                self.session.surface.length_unit
+                if self.session.surface is not None
+                else "m"
+            )
+            self.vtk_view.set_flow_result(flow, length_unit)
+            self.vtk_view.set_flow_component(self.cfd_panel.velocity_component)
+            self._sync_cfd_automatic_color_range()
+            self.vtk_view.set_flow_slice(
+                self.cfd_panel.slice_checkbox.isChecked(),
+                self.cfd_panel.slice_axis,
+                self.cfd_panel.slice_position,
+            )
+            self.cfd_flow_series = series
+            self.cfd_panel.set_result_times(series.times)
+        except Exception as error:
+            self._handle_cfd_message(f"Could not display CFD result: {error}")
+        self._show_status_message(f"CFD completed: {result.flow_path}")
+
+    def _set_cfd_result_time_step(self, index: int) -> None:
+        """Display one saved XDMF time level without resetting the camera."""
+
+        if self.cfd_flow_series is None:
+            return
+        try:
+            flow = self.cfd_flow_series.read_step(index)
+            self.vtk_view.update_flow_result(flow)
+            self._sync_cfd_automatic_color_range()
+        except Exception as error:
+            self.cfd_panel.stop_result_playback()
+            self._handle_cfd_message(
+                f"Could not display CFD time step {index + 1}: {error}"
+            )
+
+    def _set_cfd_velocity_component(self, component: str) -> None:
+        self.vtk_view.set_flow_component(component)
+        self._sync_cfd_automatic_color_range()
+
+    def _set_cfd_color_range(
+        self,
+        fixed: bool,
+        lower: float,
+        upper: float,
+    ) -> None:
+        self.vtk_view.set_flow_color_range(fixed, lower, upper)
+        self._sync_cfd_automatic_color_range()
+
+    def _sync_cfd_automatic_color_range(self) -> None:
+        self.cfd_panel.set_automatic_color_range(*self.vtk_view.flow_automatic_range)
+
+    def _handle_cfd_failed(self, message: str) -> None:
+        self.cfd_panel.set_error(f"CFD failed: {message}")
+        self._show_status_message(f"CFD failed: {message}")
+        self.activity_toggle.setChecked(True)
+
+    def _handle_cfd_canceled(self) -> None:
+        self.cfd_panel.set_canceled()
+        self._show_status_message("CFD run canceled")
+
+    def load_surface(self, path: str, length_unit: str = "mm") -> bool:
+        """Load a surface or volume mesh without terminating the GUI."""
 
         if self.vtk_view.cut_active:
             self.vtk_view.cancel_plane_cut()
@@ -1149,25 +1731,22 @@ class MainWindow(QMainWindow):
         try:
             self.session.load_surface(path, length_unit)
         except Exception as error:  # GUI boundary: preserve the previous valid session
-            self._show_status_message("Surface import failed")
-            QMessageBox.critical(self, "Could not open surface", str(error))
+            self._show_status_message("Geometry import failed")
+            QMessageBox.critical(self, "Could not open geometry", str(error))
             return False
         return True
 
-    def load_stl(self,
-                 path: str,
-                 length_unit: str = "mm"
-        ) -> bool:
+    def load_stl(self, path: str, length_unit: str = "mm") -> bool:
         """Backward-compatible alias for :meth:`load_surface`."""
 
         return self.load_surface(path, length_unit)
 
-    def save_project(self,
-                     path: str | Path | None = None
-        ) -> bool:
+    def save_project(self, path: str | Path | None = None) -> bool:
         """Save to the active project path, prompting when none exists."""
 
-        target = Path(path).expanduser() if path is not None else self.session.project_path
+        target = (
+            Path(path).expanduser() if path is not None else self.session.project_path
+        )
         if target is None:
             target = self._choose_project_save_path()
         if target is None:
@@ -1188,9 +1767,7 @@ class MainWindow(QMainWindow):
         target = self._choose_project_save_path()
         return self.save_project(target) if target is not None else False
 
-    def open_project(self,
-                     path: str | Path
-        ) -> bool:
+    def open_project(self, path: str | Path) -> bool:
         """Restore a project and report format or I/O errors in the GUI."""
 
         if self.vtk_view.cut_active:
@@ -1287,24 +1864,18 @@ class MainWindow(QMainWindow):
             return False
         return True
 
-    def update_boundary(self,
-                        boundary_id: int,
-                        name: str,
-                        kind: str
-        ) -> bool:
+    def update_boundary(self, boundary_id: int, name: str) -> bool:
         """Apply boundary edits while keeping GUI errors recoverable."""
 
         try:
-            self.session.update_boundary(boundary_id, name, kind)
+            self.session.update_boundary(boundary_id, name)
         except Exception as error:
             self._show_status_message("Boundary update failed")
             QMessageBox.critical(self, "Could not update boundary", str(error))
             return False
         return True
 
-    def remesh_surface(self,
-                       target_size: float | None = None
-        ) -> bool:
+    def remesh_surface(self, target_size: float | None = None) -> bool:
         """Remesh the complete surface and report recoverable GUI failures."""
 
         if self.vtk_view.cut_active:
@@ -1341,10 +1912,9 @@ class MainWindow(QMainWindow):
             return False
         return True
 
-    def generate_volume_mesh(self,
-                             output_path: str,
-                             target_size: float | None = None
-        ) -> bool:
+    def generate_volume_mesh(
+        self, output_path: str, target_size: float | None = None
+    ) -> bool:
         """Generate a Gmsh mesh and report recoverable failures in the GUI."""
 
         output = Path(output_path).expanduser()
@@ -1371,10 +1941,20 @@ class MainWindow(QMainWindow):
             self.meshing_panel.set_busy(False)
         return True
 
-    def closeEvent(self,
-                   event: QCloseEvent
-        ) -> None:  # noqa: N802
+    def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802
+        if self.cfd_job.is_active and self.isVisible():
+            choice = QMessageBox.question(
+                self,
+                "CFD is running",
+                "Cancel the active CFD run and close Studio?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if choice != QMessageBox.StandardButton.Yes:
+                event.ignore()
+                return
         if self.isVisible() and not self._confirm_discard_changes("closing"):
             event.ignore()
             return
+        self.cfd_job.stop_and_wait()
         super().closeEvent(event)

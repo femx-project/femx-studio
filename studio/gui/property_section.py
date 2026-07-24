@@ -15,12 +15,13 @@ from PySide6.QtWidgets import (
 class PropertySection(QWidget):
     """Present one property group behind a compact clickable heading."""
 
-    def __init__(self,
-                 title: str,
-                 content: QWidget,
-                 expanded: bool = False,
-                 parent: QWidget | None = None
-        ) -> None:
+    def __init__(
+        self,
+        title: str,
+        content: QWidget,
+        expanded: bool = False,
+        parent: QWidget | None = None,
+    ) -> None:
         super().__init__(parent)
         self.setObjectName("propertySection")
         self.content = content
@@ -68,9 +69,7 @@ class PropertySection(QWidget):
     def is_expanded(self) -> bool:
         return self.toggle_button.isChecked()
 
-    def set_expanded(self,
-                     expanded: bool
-        ) -> None:
+    def set_expanded(self, expanded: bool) -> None:
         """Show or hide the section body while retaining its controls."""
 
         self.toggle_button.setChecked(expanded)

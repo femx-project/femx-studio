@@ -15,7 +15,6 @@ from vtk import (
 from studio.model import (
     Boundary,
     BoundarySource,
-    BoundaryType,
     SurfaceModel,
 )
 from studio.processing import (
@@ -70,7 +69,6 @@ def _winding_tube_surface() -> SurfaceModel:
             0: Boundary(
                 0,
                 "wall",
-                BoundaryType.WALL,
                 BoundarySource.SYNTHETIC,
             )
         },
@@ -84,10 +82,11 @@ def _winding_tube_surface() -> SurfaceModel:
         (False, {0, 1}, (0.0, 1.0)),
     ],
 )
-def test_cuts_surface_and_preserves_boundary_labels(keep_positive: bool,
-                                                    expected_boundary_ids: set[int],
-                                                    expected_z_bounds: tuple[float, float]
-    ) -> None:
+def test_cuts_surface_and_preserves_boundary_labels(
+    keep_positive: bool,
+    expected_boundary_ids: set[int],
+    expected_z_bounds: tuple[float, float],
+) -> None:
     source = capped_cylinder_surface(resolution=12)
 
     result = cut_surface_with_plane(

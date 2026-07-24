@@ -32,19 +32,16 @@ class PlaneCutResult:
     num_discarded_degenerate_triangles: int
 
 
-def _vector3(values: Iterable[float],
-             name: str
-    ) -> np.ndarray:
+def _vector3(values: Iterable[float], name: str) -> np.ndarray:
     vector = np.asarray(tuple(values), dtype=float)
     if vector.shape != (3,) or not np.all(np.isfinite(vector)):
         raise SurfaceCutError(f"{name} must contain three finite values")
     return vector
 
 
-def _make_poly_data(points: np.ndarray,
-                    triangles: np.ndarray,
-                    labels: np.ndarray
-    ) -> vtkPolyData:
+def _make_poly_data(
+    points: np.ndarray, triangles: np.ndarray, labels: np.ndarray
+) -> vtkPolyData:
     vtk_points = vtkPoints()
     vtk_points.SetData(numpy_to_vtk(points, deep=True))
 
@@ -81,9 +78,7 @@ def _triangle_regions(triangles: np.ndarray) -> tuple[np.ndarray, ...]:
             cell_id = following
         return root
 
-    def union(first: int,
-              second: int
-        ) -> None:
+    def union(first: int, second: int) -> None:
         first_root = find(first)
         second_root = find(second)
         if first_root != second_root:
@@ -101,18 +96,17 @@ def _triangle_regions(triangles: np.ndarray) -> tuple[np.ndarray, ...]:
     grouped: dict[int, list[int]] = {}
     for cell_id in range(len(triangles)):
         grouped.setdefault(find(cell_id), []).append(cell_id)
-    return tuple(
-        np.asarray(grouped[root], dtype=np.int64) for root in sorted(grouped)
-    )
+    return tuple(np.asarray(grouped[root], dtype=np.int64) for root in sorted(grouped))
 
 
-def cut_surface_with_plane(surface: SurfaceModel,
-                           origin: Iterable[float],
-                           normal: Iterable[float],
-                           *,
-                           keep_positive: bool = True,
-                           keep_largest_component: bool = True
-    ) -> PlaneCutResult:
+def cut_surface_with_plane(
+    surface: SurfaceModel,
+    origin: Iterable[float],
+    normal: Iterable[float],
+    *,
+    keep_positive: bool = True,
+    keep_largest_component: bool = True,
+) -> PlaneCutResult:
     """Keep one side of a plane and leave the cut section open.
 
     Existing triangles retain their boundary IDs. Intersections on shared mesh
@@ -137,9 +131,7 @@ def cut_surface_with_plane(surface: SurfaceModel,
     input_triangles = surface.triangles()
     input_labels = surface.boundary_ids()
     validation_scale = max(float(np.ptp(input_points, axis=0).max()), 1.0)
-    area_tolerance = (
-        validation_scale * validation_scale * np.finfo(float).eps * 100.0
-    )
+    area_tolerance = validation_scale * validation_scale * np.finfo(float).eps * 100.0
     # Match the length scale implied by validation's area tolerance. Without
     # this, a plane passing extremely close to an existing vertex can create a
     # numerically degenerate sliver. Project near-plane vertices onto the plane
@@ -150,8 +142,7 @@ def cut_surface_with_plane(surface: SurfaceModel,
     near_plane = np.abs(geometric_distances) <= tolerance
     clipping_points = input_points.copy()
     clipping_points[near_plane] -= (
-        geometric_distances[near_plane, np.newaxis]
-        * plane_normal[np.newaxis, :]
+        geometric_distances[near_plane, np.newaxis] * plane_normal[np.newaxis, :]
     )
     signed_distances = geometric_distances.copy()
     signed_distances[near_plane] = 0.0
@@ -168,9 +159,7 @@ def cut_surface_with_plane(surface: SurfaceModel,
     output_triangles: list[tuple[int, int, int]] = []
     output_labels: list[int] = []
 
-    def intersection(first: int,
-                     second: int
-        ) -> int:
+    def intersection(first: int, second: int) -> int:
         first_distance = float(signed_distances[first])
         second_distance = float(signed_distances[second])
         if abs(first_distance) <= tolerance:
@@ -230,9 +219,7 @@ def cut_surface_with_plane(surface: SurfaceModel,
         else:
             triangulations = ((tuple(deduplicated),),)
 
-        def minimum_double_area(
-            candidate: tuple[tuple[int, int, int], ...],
-        ) -> float:
+        def minimum_double_area(candidate: tuple[tuple[int, int, int], ...]) -> float:
             return min(
                 float(
                     np.linalg.norm(
@@ -302,9 +289,7 @@ def cut_surface_with_plane(surface: SurfaceModel,
         "degenerate triangles": report.num_degenerate_triangles,
         "duplicate triangles": report.num_duplicate_triangles,
     }
-    issues = [
-        f"{name}={count}" for name, count in invalid_counts.items() if count
-    ]
+    issues = [f"{name}={count}" for name, count in invalid_counts.items() if count]
     if issues:
         raise SurfaceCutError(
             "plane clipping produced invalid surface topology: " + ", ".join(issues)

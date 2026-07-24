@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "femx-studio"
-version = "0.1.0"
-description = "Desktop GUI for surface preprocessing and mesh generation."
+version = "0.2.0"
+description = "Desktop GUI for vascular preprocessing, meshing, and CFD execution."
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
@@ -19,6 +19,9 @@ dependencies = [
 femx-studio = "studio.app:main"
 
 [project.optional-dependencies]
+lint = [
+    "ruff==0.15.22",
+]
 test = [
     "pytest>=8",
     "pytest-qt>=4",
@@ -36,3 +39,19 @@ testpaths = ["tests"]
 filterwarnings = [
     "ignore:Setting the shape on a NumPy array has been deprecated.*:DeprecationWarning",
 ]
+
+[tool.ruff]
+line-length = 88
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
+
+[tool.ruff.lint.per-file-ignores]
+"studio/app.py" = ["E402"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+skip-magic-trailing-comma = false
+line-ending = "lf"

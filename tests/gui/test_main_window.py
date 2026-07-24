@@ -7,7 +7,6 @@ import pytest
 from PySide6.QtCore import QPoint, QSize, Qt
 from PySide6.QtGui import QCursor, QGuiApplication, QKeySequence, QPalette
 from PySide6.QtWidgets import (
-    QApplication,
     QFileDialog,
     QFileIconProvider,
     QListView,
@@ -23,7 +22,8 @@ from studio.gui import MainWindow, VtkSurfaceView
 from studio.gui.main_window import _configure_file_dialog
 from studio.gui.panels import BoundaryPanel
 from studio.gui.theme import StudioTheme, apply_theme, viewer_colors_for
-from studio.model import BoundarySource, BoundaryType
+from studio.meshing import MeshOptions, generate_mesh
+from studio.model import BoundarySource, CfdBoundaryConditionKind
 from tests.helpers import capped_cylinder_surface, open_cylinder_surface
 
 
@@ -35,9 +35,9 @@ def _write_stl(path: Path) -> None:
     assert writer.Write() == 1
 
 
-def test_main_window_loads_stl_and_updates_workflow_panels(qtbot,
-                                                           tmp_path: Path
-    ) -> None:
+def test_main_window_loads_stl_and_updates_workflow_panels(
+    qtbot, tmp_path: Path
+) -> None:
     path = tmp_path / "vessel.stl"
     _write_stl(path)
     window = MainWindow()
@@ -45,7 +45,9 @@ def test_main_window_loads_stl_and_updates_workflow_panels(qtbot,
 
     assert window.import_panel.testAttribute(Qt.WidgetAttribute.WA_StyledBackground)
     assert window.import_panel.coordinate_unit_label.text() == "Coordinates"
-    assert "no built-in length unit" in window.import_panel.unit_combo.toolTip()
+    assert "no reliable built-in length unit" in (
+        window.import_panel.unit_combo.toolTip()
+    )
     assert window.import_panel.browse_button.minimumWidth() == (
         window.import_panel.import_button.minimumWidth()
     )
@@ -71,13 +73,43 @@ def test_main_window_loads_stl_and_updates_workflow_panels(qtbot,
     assert [
         window.boundaries_item.child(index).text(0)
         for index in range(window.boundaries_item.childCount())
-    ] == ["wall"]
+    ] == ["boundary_1"]
     assert "Loaded vessel.stl" in window.activity_log.toPlainText()
 
 
-def test_main_window_loads_ply(qtbot,
-                               tmp_path: Path
-    ) -> None:
+def test_properties_fit_initial_width_and_scroll_after_user_narrows(
+    qtbot,
+) -> None:
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window.show()
+    qtbot.waitUntil(lambda: window.properties_pane.width() >= 300)
+    initial_width = window.properties_pane.width()
+
+    property_items = (
+        window.geometry_item,
+        window.surface_mesh_item,
+        window.boundaries_item,
+        window.volume_mesh_item,
+        window.cfd_setup_item,
+        window.cfd_boundaries_item,
+        window.cfd_solver_item,
+        window.cfd_run_item,
+        window.cfd_results_item,
+    )
+    for item in property_items:
+        window.project_tree.setCurrentItem(item)
+        scroll_area = window.properties_stack.currentWidget()
+        assert scroll_area.horizontalScrollBar().maximum() == 0
+
+    window.main_splitter.setSizes((180, 782, 190))
+    qtbot.waitUntil(lambda: window.properties_pane.width() <= 200)
+
+    assert window.properties_pane.width() < initial_width
+    assert window.cfd_scroll_area.horizontalScrollBar().maximum() > 0
+
+
+def test_main_window_loads_ply(qtbot, tmp_path: Path) -> None:
     path = tmp_path / "vessel.ply"
     writer = vtkPLYWriter()
     writer.SetFileName(str(path))
@@ -87,9 +119,10 @@ def test_main_window_loads_ply(qtbot,
     window = MainWindow()
     qtbot.addWidget(window)
 
-    assert window.open_action.text() == "Open Surface…"
+    assert window.open_action.text() == "Open Surface or Mesh…"
     assert (
-        window.import_panel.path_edit.placeholderText() == "Select an STL or PLY file"
+        window.import_panel.path_edit.placeholderText()
+        == "Select an STL, PLY, or Gmsh MSH file"
     )
     assert window.load_surface(str(path), "mm")
 
@@ -98,9 +131,38 @@ def test_main_window_loads_ply(qtbot,
     assert window.validation_panel.status_value.text() == "Ready for volume meshing"
 
 
-def test_main_window_saves_and_reopens_an_edited_project(qtbot,
-                                                          tmp_path: Path
-    ) -> None:
+def test_main_window_loads_gmsh_tags_and_volume_mesh(qtbot, tmp_path: Path) -> None:
+    path = tmp_path / "vessel.msh"
+    generate_mesh(
+        capped_cylinder_surface(resolution=12),
+        path,
+        MeshOptions(target_size=0.4),
+    )
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    assert window.load_surface(str(path), "mm")
+
+    assert window.cfd_panel.mesh_summary is not None
+    assert window.cfd_panel.mesh_summary.output_path == path.resolve()
+    assert [
+        boundary.name for boundary in window.session.surface.boundaries.values()
+    ] == ["wall", "inlet", "outlet"]
+    assert window.volume_mesh_output_item is not None
+    assert window.volume_mesh_output_item.text(0) == "vessel.msh"
+    for boundary_id, kind in (
+        (1, CfdBoundaryConditionKind.VELOCITY_INLET),
+        (2, CfdBoundaryConditionKind.VELOCITY_INLET),
+        (3, CfdBoundaryConditionKind.PRESSURE),
+    ):
+        combo = window.cfd_panel._condition_widgets[boundary_id][0]
+        combo.setCurrentIndex(combo.findData(kind.value))
+    window.cfd_panel._condition_widgets[2][1].setValue(0.2)
+    assert "ready" in window.cfd_panel.status_value.text().lower()
+    assert window.cfd_panel.run_button.isEnabled()
+
+
+def test_main_window_saves_and_reopens_an_edited_project(qtbot, tmp_path: Path) -> None:
     source_path = tmp_path / "vessel.stl"
     project_path = tmp_path / "case.femxstudio"
     _write_stl(source_path)
@@ -113,7 +175,7 @@ def test_main_window_saves_and_reopens_an_edited_project(qtbot,
     assert window.save_project_action.isEnabled()
     assert window.save_project_as_action.isEnabled()
     assert window.windowTitle() == "vessel.stl* — femx-studio"
-    assert window.update_boundary(0, "vessel_wall", BoundaryType.WALL.value)
+    assert window.update_boundary(1, "vessel_wall")
     assert window.save_project(project_path)
 
     assert project_path.is_file()
@@ -129,7 +191,7 @@ def test_main_window_saves_and_reopens_an_edited_project(qtbot,
     assert restored_window.windowTitle() == "case.femxstudio — femx-studio"
     assert restored_window.project_root_item.text(0) == "case"
     assert restored_window.session.surface is not None
-    assert restored_window.session.surface.boundaries[0].name == "vessel_wall"
+    assert restored_window.session.surface.boundaries[1].name == "vessel_wall"
     assert restored_window.save_project_action.isEnabled()
     assert not restored_window.session.is_dirty
 
@@ -150,6 +212,7 @@ def test_main_window_uses_black_client_title_bar(qtbot) -> None:
         "File",
         "Edit",
         "View",
+        "Settings",
     ]
     assert window.fit_action.text() == "Fit"
     assert [
@@ -163,9 +226,12 @@ def test_main_window_uses_black_client_title_bar(qtbot) -> None:
     ]
     assert window.theme_action_group.isExclusive()
     assert window.theme_actions[StudioTheme.DARK].isChecked()
-    assert window.undo_cut_action.shortcut().matches(
-        QKeySequence(QKeySequence.StandardKey.Undo)
-    ) == QKeySequence.SequenceMatch.ExactMatch
+    assert (
+        window.undo_cut_action.shortcut().matches(
+            QKeySequence(QKeySequence.StandardKey.Undo)
+        )
+        == QKeySequence.SequenceMatch.ExactMatch
+    )
     assert not window.undo_cut_action.isEnabled()
     assert not window.mask().contains(QPoint(0, 0))
     assert not window.mask().contains(QPoint(5, 2))
@@ -177,11 +243,11 @@ def test_main_window_uses_black_client_title_bar(qtbot) -> None:
     assert window.main_splitter.widget(1) is window.vtk_view
     assert window.main_splitter.widget(2) is window.properties_pane
     assert window.centralWidget().objectName() == "workspace"
-    assert window.workspace_tabs.count() == 2
+    assert window.workspace_tabs.count() == 3
     assert [
         window.workspace_tabs.tabText(index)
         for index in range(window.workspace_tabs.count())
-    ] == ["Model", "Mesh"]
+    ] == ["Model", "Mesh", "CFD"]
     assert window.workspace_tabs.currentIndex() == 0
     assert window.workspace_tabs.geometry().bottom() == (
         window.workspace_bar.rect().bottom()
@@ -196,9 +262,9 @@ def test_main_window_uses_black_client_title_bar(qtbot) -> None:
     assert [
         window.project_root_item.child(index).text(0)
         for index in range(window.project_root_item.childCount())
-    ] == ["Geometry", "Boundaries", "Mesh"]
-    assert window.project_pane.minimumWidth() == 118
-    assert window.project_pane.maximumWidth() == 158
+    ] == ["Geometry", "Boundaries", "Mesh", "Simulation"]
+    assert window.project_pane.minimumWidth() == 160
+    assert window.project_pane.maximumWidth() == 230
     project_margins = window.project_pane.layout().contentsMargins()
     assert (
         project_margins.left(),
@@ -229,8 +295,7 @@ def test_main_window_uses_black_client_title_bar(qtbot) -> None:
             if image.pixelColor(x_coordinate, y_coordinate).alpha() > 0
         ]
         assert any(
-            not (color.red() == color.green() == color.blue())
-            for color in colors
+            not (color.red() == color.green() == color.blue()) for color in colors
         )
     assert [
         window.mesh_item.child(index).text(0)
@@ -242,17 +307,18 @@ def test_main_window_uses_black_client_title_bar(qtbot) -> None:
     assert not window.mesh_item.isExpanded()
     assert window.project_tree.currentItem() is None
     assert not window.project_tree.selectedItems()
-    assert window.properties_stack.count() == 5
+    assert window.properties_stack.count() == 6
     assert window.properties_stack.currentIndex() == 0
     assert window.properties_page_title.text() == ""
     assert window.properties_stack.isHidden()
     assert window.properties_empty_state.isVisible()
     assert "Select an item" in window.properties_empty_state.text()
-    assert window.properties_stack.widget(0).widget().isAncestorOf(
-        window.import_panel
-    )
-    assert window.properties_stack.widget(4).widget().isAncestorOf(
-        window.cut_panel.editor_widget
+    assert window.properties_stack.widget(0).widget().isAncestorOf(window.import_panel)
+    assert window.properties_stack.widget(4).widget().isAncestorOf(window.cfd_panel)
+    assert (
+        window.properties_stack.widget(5)
+        .widget()
+        .isAncestorOf(window.cut_panel.editor_widget)
     )
     geometry_sections = window.property_sections[0]
     assert [section.title for section in geometry_sections] == [
@@ -281,8 +347,8 @@ def test_main_window_uses_black_client_title_bar(qtbot) -> None:
     assert window.properties_empty_state.isHidden()
     assert window.properties_stack.currentIndex() == 2
     assert window.properties_page_title.text() == "Boundaries"
-    assert window.properties_stack.widget(2).widget().isAncestorOf(
-        window.boundary_panel
+    assert (
+        window.properties_stack.widget(2).widget().isAncestorOf(window.boundary_panel)
     )
     window.workspace_tabs.setCurrentIndex(1)
     assert window.project_tree.currentItem() is window.surface_mesh_item
@@ -314,24 +380,6 @@ def test_main_window_uses_black_client_title_bar(qtbot) -> None:
     for position, expected_edges in resize_points.items():
         assert controller.edges_at(window.mapToGlobal(position)) == expected_edges
     assert not controller.edges_at(window.mapToGlobal(window.rect().center()))
-    qtbot.mouseMove(window, QPoint(1, window.height() // 2))
-    assert QApplication.overrideCursor() is None
-    qtbot.mouseMove(window.vtk_view.vtk_widget, window.vtk_view.rect().center())
-    assert QApplication.overrideCursor() is None
-
-    cursor_shapes = {
-        Qt.Edge.LeftEdge: Qt.CursorShape.SizeHorCursor,
-        Qt.Edge.TopEdge: Qt.CursorShape.SizeVerCursor,
-        Qt.Edge.TopEdge | Qt.Edge.LeftEdge: Qt.CursorShape.SizeFDiagCursor,
-        Qt.Edge.TopEdge | Qt.Edge.RightEdge: Qt.CursorShape.SizeBDiagCursor,
-    }
-    for edges, expected_shape in cursor_shapes.items():
-        controller._set_resize_cursor(edges, window)
-        assert window.cursor().shape() == expected_shape
-        assert QApplication.overrideCursor().shape() == expected_shape
-    controller._restore_cursor()
-    assert window.cursor().shape() == Qt.CursorShape.ArrowCursor
-    assert QApplication.overrideCursor() is None
 
     original_geometry = window.geometry()
     controller._manual_resize_edges = Qt.Edge.RightEdge | Qt.Edge.BottomEdge
@@ -422,12 +470,9 @@ def test_file_dialog_uses_compact_monochrome_tool_icons(qtbot) -> None:
         (StudioTheme.LIGHT, 0, 40),
     ),
 )
-def test_file_dialog_icons_follow_active_theme(qtbot,
-                                                qapp,
-                                                theme: StudioTheme,
-                                                minimum_brightness: int,
-                                                maximum_brightness: int
-    ) -> None:
+def test_file_dialog_icons_follow_active_theme(
+    qtbot, qapp, theme: StudioTheme, minimum_brightness: int, maximum_brightness: int
+) -> None:
     previous_palette = qapp.palette()
     previous_style_sheet = qapp.styleSheet()
     try:
@@ -445,10 +490,7 @@ def test_file_dialog_icons_follow_active_theme(qtbot,
             for y_coordinate in range(image.height())
             if image.pixelColor(x_coordinate, y_coordinate).alpha() > 0
         ]
-        brightness = [
-            max(color.red(), color.green(), color.blue())
-            for color in colors
-        ]
+        brightness = [max(color.red(), color.green(), color.blue()) for color in colors]
         assert brightness
         assert min(brightness) >= minimum_brightness
         assert max(brightness) <= maximum_brightness
@@ -465,13 +507,9 @@ def test_vtk_view_maps_boundary_metadata_to_cell_colors(qtbot) -> None:
     theme_colors = viewer_colors_for(StudioTheme.DARK)
     assert view.renderer.GetGradientBackground()
     assert view.renderer.GetBackground() == pytest.approx(theme_colors.background)
-    assert view.renderer.GetBackground2() == pytest.approx(
-        theme_colors.background_top
-    )
+    assert view.renderer.GetBackground2() == pytest.approx(theme_colors.background_top)
     assert not view.actor.GetProperty().GetEdgeVisibility()
-    assert view.actor.GetProperty().GetEdgeColor() == pytest.approx(
-        theme_colors.edge
-    )
+    assert view.actor.GetProperty().GetEdgeColor() == pytest.approx(theme_colors.edge)
     assert view.openings_actor.GetProperty().GetColor() == pytest.approx(
         theme_colors.openings
     )
@@ -517,22 +555,35 @@ def test_vtk_view_maps_boundary_metadata_to_cell_colors(qtbot) -> None:
     assert view.selected_boundary_id == 0
     assert view.selection_poly_data is not None
     assert view.selection_actor.GetVisibility()
-    assert view.selection_actor.GetProperty().GetLineWidth() == pytest.approx(1.0)
-    assert not view.selection_actor.GetProperty().GetRenderLinesAsTubes()
+    assert view.selection_actor.GetProperty().GetLineWidth() == pytest.approx(1.5)
+    assert view.selection_actor.GetProperty().GetRenderLinesAsTubes()
     assert view.actor.GetProperty().GetOpacity() == pytest.approx(1.0)
     assert view.actor.GetForceOpaque()
     assert view.selection_actor.GetForceOpaque()
 
-    view.vtk_widget.HideCursor()
-    assert view.vtk_widget.cursor().shape() is Qt.CursorShape.ArrowCursor
-    view.vtk_widget.setCursor(Qt.CursorShape.BlankCursor)
-    view.vtk_widget.ShowCursor()
-    assert view.vtk_widget.cursor().shape() is Qt.CursorShape.ArrowCursor
+
+def test_vtk_view_fits_camera_before_rendering_a_new_surface(
+    qtbot, monkeypatch
+) -> None:
+    view = VtkSurfaceView()
+    qtbot.addWidget(view)
+    camera_distances = []
+    monkeypatch.setattr(
+        view,
+        "_render_if_visible",
+        lambda: camera_distances.append(view.renderer.GetActiveCamera().GetDistance()),
+    )
+
+    view.set_surface(capped_cylinder_surface())
+
+    assert len(camera_distances) == 1
+    assert camera_distances[0] == pytest.approx(
+        view.renderer.GetActiveCamera().GetDistance()
+    )
+    assert camera_distances[0] > 1.0
 
 
-def test_view_menu_switches_widget_and_gradient_viewer_themes(qtbot,
-                                                               qapp
-    ) -> None:
+def test_view_menu_switches_widget_and_gradient_viewer_themes(qtbot, qapp) -> None:
     previous_palette = qapp.palette()
     previous_style_sheet = qapp.styleSheet()
     window = MainWindow(theme=StudioTheme.DARK)
@@ -558,8 +609,9 @@ def test_view_menu_switches_widget_and_gradient_viewer_themes(qtbot,
         window.theme_actions[StudioTheme.DARK].trigger()
 
         assert window.current_theme is StudioTheme.DARK
-        assert window.theme_action_group.checkedAction() is (
-            window.theme_actions[StudioTheme.DARK]
+        assert (
+            window.theme_action_group.checkedAction()
+            is (window.theme_actions[StudioTheme.DARK])
         )
         assert qapp.palette().color(QPalette.ColorRole.Window).name() == "#070707"
         dark_colors = viewer_colors_for(StudioTheme.DARK)
@@ -585,8 +637,10 @@ def test_main_window_controls_mesh_edge_overlay(qtbot) -> None:
     assert not window.mesh_display_panel.edges_checkbox.isChecked()
     assert not window.mesh_display_panel.edge_width_spin.isEnabled()
     assert window.mesh_display_panel.edge_width_spin.minimum() == pytest.approx(0.1)
-    assert window.properties_stack.widget(1).widget().isAncestorOf(
-        window.mesh_display_panel
+    assert (
+        window.properties_stack.widget(1)
+        .widget()
+        .isAncestorOf(window.mesh_display_panel)
     )
 
     window.mesh_edges_action.trigger()
@@ -633,9 +687,9 @@ def test_vtk_view_previews_flips_and_cancels_plane_cut(qtbot) -> None:
     assert view.mapper.GetInput() is view.display_poly_data
 
 
-def test_opening_workflow_updates_overlay_caps_and_boundaries(qtbot,
-                                                              tmp_path: Path
-    ) -> None:
+def test_opening_workflow_updates_overlay_caps_and_boundaries(
+    qtbot, tmp_path: Path
+) -> None:
     path = tmp_path / "open-vessel.stl"
     writer = vtkSTLWriter()
     writer.SetFileName(str(path))
@@ -659,12 +713,12 @@ def test_opening_workflow_updates_overlay_caps_and_boundaries(qtbot,
     assert not window.openings_panel.cap_all_button.isEnabled()
     assert not window.vtk_view.openings_actor.GetVisibility()
     assert window.boundary_panel.table.rowCount() == 3
-    assert window.boundary_panel.table.columnCount() == 4
+    assert window.boundary_panel.table.columnCount() == 3
     assert window.boundary_panel.apply_button.text() == "Apply"
     assert [
         window.boundary_panel.table.horizontalHeaderItem(column).text()
-        for column in range(4)
-    ] == ["Name", "Type", "Source", "Triangles"]
+        for column in range(3)
+    ] == ["Tag name", "Source", "Triangles"]
     assert window.validation_panel.status_value.text() == "Ready for volume meshing"
     assert window.meshing_panel.generate_button.isEnabled()
 
@@ -686,17 +740,13 @@ def test_opening_workflow_updates_overlay_caps_and_boundaries(qtbot,
         for index in range(3)
     }
     assert window.vtk_view.selection_poly_data.GetNumberOfPolys() == 0
-    assert window.vtk_view.selection_poly_data.GetNumberOfLines() == len(
-        expected_edges
-    )
+    assert window.vtk_view.selection_poly_data.GetNumberOfLines() == len(expected_edges)
 
     window.boundary_panel.name_edit.setText("inlet")
-    window.boundary_panel.type_combo.setCurrentText("inlet")
     window.boundary_panel.apply_button.click()
 
     assert window.session.surface.boundaries[1].name == "inlet"
-    assert window.session.surface.boundaries[1].kind.value == "inlet"
-    assert window.boundary_panel.table.item(1, 0).text() == "inlet"
+    assert window.boundary_panel.table.item(0, 0).text() == "inlet"
     assert window._boundary_tree_items[1].text(0) == "inlet"
     assert window.boundary_panel.selected_boundary_id == 1
     assert window.vtk_view.selected_boundary_id == 1
@@ -710,7 +760,7 @@ def test_opening_workflow_updates_overlay_caps_and_boundaries(qtbot,
     assert window.project_tree.currentItem() is window.boundaries_item
 
     window.boundary_panel.table.selectRow(1)
-    assert window.project_tree.currentItem() is window._boundary_tree_items[1]
+    assert window.project_tree.currentItem() is window._boundary_tree_items[2]
 
 
 def test_boundary_panel_toggles_selected_row_on_second_click(qtbot) -> None:
@@ -748,9 +798,7 @@ def test_boundary_panel_toggles_selected_row_on_second_click(qtbot) -> None:
     assert panel.selected_boundary_id == 1
 
 
-def test_plane_cut_workflow_applies_caps_and_undoes(qtbot,
-                                                    tmp_path: Path
-    ) -> None:
+def test_plane_cut_workflow_applies_caps_and_undoes(qtbot, tmp_path: Path) -> None:
     path = tmp_path / "vessel.stl"
     _write_stl(path)
     window = MainWindow()
@@ -764,7 +812,7 @@ def test_plane_cut_workflow_applies_caps_and_undoes(qtbot,
 
     assert window.start_plane_cut()
     assert window.vtk_view.cut_active
-    assert window.properties_stack.currentIndex() == 4
+    assert window.properties_stack.currentIndex() == 5
     assert window.properties_page_title.text() == "Geometry › Cut Plane"
     assert not window.project_tree.isEnabled()
     assert not window.workspace_tabs.isEnabled()
@@ -830,9 +878,9 @@ def test_plane_cut_workflow_applies_caps_and_undoes(qtbot,
     assert not window.undo_cut_action.isEnabled()
 
 
-def test_remesh_panel_updates_complete_surface_and_undoes(qtbot,
-                                                          tmp_path: Path
-    ) -> None:
+def test_remesh_panel_updates_complete_surface_and_undoes(
+    qtbot, tmp_path: Path
+) -> None:
     path = tmp_path / "vessel.stl"
     _write_stl(path)
     window = MainWindow()
@@ -860,9 +908,7 @@ def test_remesh_panel_updates_complete_surface_and_undoes(qtbot,
     assert not window.remesh_panel.undo_button.isEnabled()
 
 
-def test_generates_volume_mesh_from_main_window(qtbot,
-                                                tmp_path: Path
-    ) -> None:
+def test_generates_volume_mesh_from_main_window(qtbot, tmp_path: Path) -> None:
     path = tmp_path / "vessel.stl"
     output = tmp_path / "generated.msh"
     _write_stl(path)
@@ -877,7 +923,7 @@ def test_generates_volume_mesh_from_main_window(qtbot,
 
     assert output.is_file()
     assert window.meshing_panel.generate_button.isEnabled()
-    assert window.meshing_panel.status_value.text().startswith("Wrote ")
+    assert window.meshing_panel.status_value.text().startswith("generated.msh:")
     assert "tetrahedra" in window.statusBar().currentMessage()
     assert window.volume_mesh_output_item is not None
     assert window.volume_mesh_output_item.text(0) == "generated.msh"

@@ -6,19 +6,10 @@ from dataclasses import dataclass
 from enum import Enum
 
 
-class BoundaryType(str, Enum):
-    """Semantic boundary kinds used by femx-studio."""
-
-    WALL = "wall"
-    INLET = "inlet"
-    OUTLET = "outlet"
-    OTHER = "other"
-
-
 class BoundarySource(str, Enum):
     """How a boundary was introduced into the surface model."""
 
-    WALL = "wall"
+    IMPORTED_SURFACE = "imported_surface"
     ORIGINAL_OPENING = "original_opening"
     CUT = "cut"
     SYNTHETIC = "synthetic"
@@ -30,7 +21,6 @@ class Boundary:
 
     boundary_id: int
     name: str
-    kind: BoundaryType
     source: BoundarySource
     color: tuple[float, float, float] = (0.7, 0.7, 0.7)
 
@@ -42,7 +32,6 @@ class Boundary:
         if not name:
             raise ValueError("boundary name must not be empty")
         object.__setattr__(self, "name", name)
-        object.__setattr__(self, "kind", BoundaryType(self.kind))
         object.__setattr__(self, "source", BoundarySource(self.source))
 
         if len(self.color) != 3 or any(not 0.0 <= value <= 1.0 for value in self.color):

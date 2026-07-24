@@ -24,9 +24,7 @@ class OpeningsPanel(QWidget):
     detect_requested = Signal()
     cap_all_requested = Signal()
 
-    def __init__(self,
-                 parent: QWidget | None = None
-        ) -> None:
+    def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("openingsPanel")
 
@@ -67,14 +65,10 @@ class OpeningsPanel(QWidget):
         layout.addWidget(self.table)
         layout.addLayout(buttons)
 
-    def set_surface_available(self,
-                              _surface: object
-        ) -> None:
+    def set_surface_available(self, _surface: object) -> None:
         self.detect_button.setEnabled(True)
 
-    def set_openings(self,
-                     openings: tuple[OpeningLoop, ...]
-        ) -> None:
+    def set_openings(self, openings: tuple[OpeningLoop, ...]) -> None:
         self.table.setRowCount(len(openings))
         for row, opening in enumerate(openings):
             centroid = ", ".join(f"{value:.4g}" for value in opening.centroid)

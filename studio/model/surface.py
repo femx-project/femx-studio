@@ -48,7 +48,9 @@ class SurfaceModel:
     def points(self) -> np.ndarray:
         """Return an ``N x 3`` view of the surface coordinates."""
 
-        return np.asarray(vtk_to_numpy(self.poly_data.GetPoints().GetData()), dtype=float)
+        return np.asarray(
+            vtk_to_numpy(self.poly_data.GetPoints().GetData()), dtype=float
+        )
 
     def triangles(self) -> np.ndarray:
         """Return an ``M x 3`` view of triangle point indices."""
@@ -112,8 +114,12 @@ class SurfaceModel:
             raise SurfaceModelError(
                 "boundary metadata IDs must exactly match the surface boundary_id values"
             )
-        if any(key != boundary.boundary_id for key, boundary in self.boundaries.items()):
-            raise SurfaceModelError("boundary metadata key and boundary_id do not match")
+        if any(
+            key != boundary.boundary_id for key, boundary in self.boundaries.items()
+        ):
+            raise SurfaceModelError(
+                "boundary metadata key and boundary_id do not match"
+            )
 
         names = [boundary.name for boundary in self.boundaries.values()]
         if len(names) != len(set(names)):

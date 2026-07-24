@@ -32,10 +32,9 @@ from studio.gui.theme import DEFAULT_THEME, StudioTheme, apply_theme, coerce_the
 _THEME_SETTING_KEY = "appearance/theme"
 
 
-def _request_shutdown(application: QApplication,
-                      _signum: int,
-                      _frame: FrameType | None
-    ) -> None:
+def _request_shutdown(
+    application: QApplication, _signum: int, _frame: FrameType | None
+) -> None:
     """Close the GUI in response to an interrupt from the terminal."""
 
     application.closeAllWindows()
@@ -59,9 +58,7 @@ def _install_sigint_shutdown(application: QApplication) -> QTimer:
 def _load_theme(settings: QSettings) -> StudioTheme:
     """Load the saved theme while tolerating stale setting values."""
 
-    return coerce_theme(
-        settings.value(_THEME_SETTING_KEY, DEFAULT_THEME.value)
-    )
+    return coerce_theme(settings.value(_THEME_SETTING_KEY, DEFAULT_THEME.value))
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -76,7 +73,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     apply_theme(application, selected_theme)
     sigint_timer = _install_sigint_shutdown(application)
 
-    window = MainWindow(theme=selected_theme)
+    window = MainWindow(theme=selected_theme, settings=settings)
     window.theme_changed.connect(
         lambda theme: settings.setValue(_THEME_SETTING_KEY, theme)
     )

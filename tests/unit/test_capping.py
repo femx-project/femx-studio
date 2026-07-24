@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from studio.model import BoundarySource, BoundaryType
+from studio.model import BoundarySource
 from studio.processing import (
     CapGenerationError,
     OpeningLoop,
@@ -47,15 +47,16 @@ def test_caps_both_open_ends_with_separate_boundaries() -> None:
     assert result.validation.is_valid_for_meshing
     assert detect_openings(result.surface) == ()
     assert np.count_nonzero(result.surface.boundary_ids() == 0) == 48
-    assert np.count_nonzero(result.surface.boundary_ids() == 1) == (
-        result.cap_triangle_counts[1]
+    assert (
+        np.count_nonzero(result.surface.boundary_ids() == 1)
+        == (result.cap_triangle_counts[1])
     )
-    assert np.count_nonzero(result.surface.boundary_ids() == 2) == (
-        result.cap_triangle_counts[2]
+    assert (
+        np.count_nonzero(result.surface.boundary_ids() == 2)
+        == (result.cap_triangle_counts[2])
     )
     assert result.surface.boundaries[1].name == "boundary_1"
     assert result.surface.boundaries[2].name == "boundary_2"
-    assert result.surface.boundaries[1].kind is BoundaryType.OTHER
     assert result.surface.boundaries[1].source is BoundarySource.ORIGINAL_OPENING
 
 

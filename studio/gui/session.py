@@ -10,8 +10,9 @@ from studio.meshing import (
     GmshMeshSummary,
     MeshOptions,
     generate_mesh as _generate_mesh,
+    load_gmsh_mesh as _load_gmsh_mesh,
 )
-from studio.model import Boundary, BoundarySource, BoundaryType, SurfaceModel
+from studio.model import Boundary, BoundarySource, CfdSetup, SurfaceModel
 from studio.project import load_project as _load_project
 from studio.project import save_project as _save_project
 from studio.processing import (
@@ -40,24 +41,22 @@ CutUndoState = tuple[
 ]
 
 
-def _opening_signature(surface: SurfaceModel,
-                       opening: OpeningLoop
-    ) -> OpeningSignature:
+def _opening_signature(surface: SurfaceModel, opening: OpeningLoop) -> OpeningSignature:
     """Identify an unchanged opening independently of VTK point numbering."""
 
     coordinates = surface.points()[list(opening.point_ids)]
     return tuple(
         sorted(
-            tuple(float(value) for value in coordinate)
-            for coordinate in coordinates
+            tuple(float(value) for value in coordinate) for coordinate in coordinates
         )
     )
 
 
-def _match_remeshed_opening_sources(previous_openings: tuple[OpeningLoop, ...],
-                                    previous_sources: tuple[BoundarySource, ...],
-                                    output_openings: tuple[OpeningLoop, ...]
-    ) -> tuple[BoundarySource, ...]:
+def _match_remeshed_opening_sources(
+    previous_openings: tuple[OpeningLoop, ...],
+    previous_sources: tuple[BoundarySource, ...],
+    output_openings: tuple[OpeningLoop, ...],
+) -> tuple[BoundarySource, ...]:
     """Carry opening provenance across changed rim point coordinates."""
 
     if not output_openings:
@@ -122,11 +121,10 @@ class StudioSession(QObject):
     remesh_undo_available_changed = Signal(bool)
     surface_remeshed = Signal(object)
     mesh_generated = Signal(object)
+    cfd_setup_changed = Signal(object)
     status_message = Signal(str)
 
-    def __init__(self,
-                 parent: QObject | None = None
-        ) -> None:
+    def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self.source_path: Path | None = None
         self.project_path: Path | None = None
@@ -134,6 +132,7 @@ class StudioSession(QObject):
         self.surface: SurfaceModel | None = None
         self.summary: SurfaceSummary | None = None
         self.validation: SurfaceValidationReport | None = None
+        self.cfd_setup = CfdSetup()
         self.openings: tuple[OpeningLoop, ...] = ()
         self._opening_sources: tuple[BoundarySource, ...] = ()
         self._cut_undo_stack: list[CutUndoState] = []
@@ -141,9 +140,17 @@ class StudioSession(QObject):
         self._openings_before_remesh: tuple[OpeningLoop, ...] = ()
         self._opening_sources_before_remesh: tuple[BoundarySource, ...] = ()
 
-    def _set_dirty(self,
-                   dirty: bool
-        ) -> None:
+    def _reconcile_cfd_setup(
+        self, surface: SurfaceModel, *, reset: bool = False
+    ) -> None:
+        setup = CfdSetup() if reset else self.cfd_setup
+        reconciled = setup.for_boundary_ids(surface.boundaries)
+        if reconciled == self.cfd_setup:
+            return
+        self.cfd_setup = reconciled
+        self.cfd_setup_changed.emit(reconciled)
+
+    def _set_dirty(self, dirty: bool) -> None:
         dirty = bool(dirty)
         if dirty == self.is_dirty:
             return
@@ -179,26 +186,30 @@ class StudioSession(QObject):
         if had_undo:
             self.remesh_undo_available_changed.emit(False)
 
-    def load_surface(self,
-                     path: str | Path,
-                     length_unit: str = "mm"
-        ) -> SurfaceModel:
-        """Import an STL or PLY, validate it, and publish the session state."""
+    def load_surface(self, path: str | Path, length_unit: str = "mm") -> SurfaceModel:
+        """Import a surface or Gmsh volume mesh and publish the session state."""
 
         source_path = Path(path).expanduser().resolve()
+        imported_mesh: GmshMeshSummary | None = None
         loaders = {
             ".stl": _load_stl,
             ".ply": _load_ply,
         }
-        try:
-            loader = loaders[source_path.suffix.lower()]
-        except KeyError as error:
-            raise ValueError(
-                f"unsupported surface format '{source_path.suffix or '(none)'}'; "
-                "expected .stl or .ply"
-            ) from error
-
-        surface = loader(source_path, length_unit=length_unit)
+        suffix = source_path.suffix.lower()
+        if suffix == ".msh":
+            imported = _load_gmsh_mesh(source_path, length_unit)
+            surface = imported.surface
+            imported_mesh = imported.summary
+        else:
+            try:
+                loader = loaders[suffix]
+            except KeyError as error:
+                raise ValueError(
+                    f"unsupported geometry format "
+                    f"'{source_path.suffix or '(none)'}'; "
+                    "expected .stl, .ply, or .msh"
+                ) from error
+            surface = loader(source_path, length_unit=length_unit)
         summary = summarize_surface(surface)
         validation = validate_surface(surface)
 
@@ -207,6 +218,7 @@ class StudioSession(QObject):
         self.surface = surface
         self.summary = summary
         self.validation = validation
+        self.cfd_setup = CfdSetup().for_boundary_ids(surface.boundaries)
         self.openings = ()
         self._opening_sources = ()
         self._cut_undo_stack.clear()
@@ -217,31 +229,39 @@ class StudioSession(QObject):
         self.source_changed.emit(str(source_path))
         self.project_path_changed.emit(None)
         self.surface_changed.emit(surface)
+        self.cfd_setup_changed.emit(self.cfd_setup)
         self.summary_changed.emit(summary)
         self.validation_changed.emit(validation)
         self.openings_changed.emit(self.openings)
         self.cut_undo_available_changed.emit(False)
         self.remesh_undo_available_changed.emit(False)
+        if imported_mesh is not None:
+            self.mesh_generated.emit(imported_mesh)
         self._set_dirty(True)
-        self.status_message.emit(
-            f"Loaded {source_path.name}: {summary.num_triangles:,} triangles"
-        )
+        if imported_mesh is None:
+            self.status_message.emit(
+                f"Loaded {source_path.name}: {summary.num_triangles:,} triangles"
+            )
+        else:
+            self.status_message.emit(
+                f"Loaded {source_path.name}: "
+                f"{imported_mesh.num_tetrahedra:,} tetrahedra and "
+                f"{len(surface.boundaries)} boundary tag(s)"
+            )
         return surface
 
-    def load_stl(self,
-                 path: str | Path,
-                 length_unit: str = "mm"
-        ) -> SurfaceModel:
+    def load_stl(self, path: str | Path, length_unit: str = "mm") -> SurfaceModel:
         """Backward-compatible alias for :meth:`load_surface`."""
 
         return self.load_surface(path, length_unit)
 
-    def apply_plane_cut(self,
-                        origin: tuple[float, float, float],
-                        normal: tuple[float, float, float],
-                        *,
-                        keep_positive: bool = True
-        ) -> PlaneCutResult:
+    def apply_plane_cut(
+        self,
+        origin: tuple[float, float, float],
+        normal: tuple[float, float, float],
+        *,
+        keep_positive: bool = True,
+    ) -> PlaneCutResult:
         """Apply a plane cut and append the previous state to undo history."""
 
         if self.surface is None:
@@ -274,6 +294,7 @@ class StudioSession(QObject):
             (previous_surface, self.openings, self._opening_sources)
         )
         self.surface = result.surface
+        self._reconcile_cfd_setup(result.surface)
         self.summary = summary
         self.validation = result.validation
         self.openings = detect_openings(result.surface)
@@ -319,6 +340,7 @@ class StudioSession(QObject):
         validation = validate_surface(surface)
 
         self.surface = surface
+        self._reconcile_cfd_setup(surface)
         self.summary = summary
         self.validation = validation
         self.openings = openings
@@ -334,10 +356,7 @@ class StudioSession(QObject):
         self.status_message.emit("Undid the last plane cut")
         return surface
 
-    def load_ply(self,
-                 path: str | Path,
-                 length_unit: str = "mm"
-        ) -> SurfaceModel:
+    def load_ply(self, path: str | Path, length_unit: str = "mm") -> SurfaceModel:
         """Load a PLY through the generic surface-import path."""
 
         return self.load_surface(path, length_unit)
@@ -382,6 +401,7 @@ class StudioSession(QObject):
         summary = summarize_surface(result.surface)
 
         self.surface = result.surface
+        self._reconcile_cfd_setup(result.surface)
         self.summary = summary
         self.validation = result.validation
         self.openings = ()
@@ -398,9 +418,7 @@ class StudioSession(QObject):
         )
         return result
 
-    def remesh_surface(self,
-                       target_size: float | None = None
-        ) -> SurfaceRemeshResult:
+    def remesh_surface(self, target_size: float | None = None) -> SurfaceRemeshResult:
         """Remesh the complete current surface and preserve boundary metadata."""
 
         if self.surface is None:
@@ -440,6 +458,7 @@ class StudioSession(QObject):
         self._openings_before_remesh = previous_session_openings
         self._opening_sources_before_remesh = previous_session_sources
         self.surface = result.surface
+        self._reconcile_cfd_setup(result.surface)
         self.summary = summary
         self.validation = result.validation
         self.openings = output_openings
@@ -472,6 +491,7 @@ class StudioSession(QObject):
         validation = validate_surface(surface)
 
         self.surface = surface
+        self._reconcile_cfd_setup(surface)
         self.summary = summary
         self.validation = validation
         self.openings = openings
@@ -489,11 +509,7 @@ class StudioSession(QObject):
         self.status_message.emit("Undid the last surface remesh")
         return surface
 
-    def update_boundary(self,
-                        boundary_id: int,
-                        name: str,
-                        kind: BoundaryType | str
-        ) -> Boundary:
+    def update_boundary(self, boundary_id: int, name: str) -> Boundary:
         """Replace editable metadata while preserving the stable boundary ID."""
 
         if self.surface is None:
@@ -506,7 +522,6 @@ class StudioSession(QObject):
         updated = Boundary(
             boundary_id=current.boundary_id,
             name=name,
-            kind=BoundaryType(kind),
             source=current.source,
             color=current.color,
         )
@@ -521,14 +536,21 @@ class StudioSession(QObject):
         self.surface = surface
         self.boundaries_changed.emit(surface)
         self._set_dirty(True)
-        self.status_message.emit(
-            f"Updated boundary {boundary_id}: {updated.name} ({updated.kind.value})"
-        )
+        self.status_message.emit(f"Updated boundary {boundary_id} tag: {updated.name}")
         return updated
 
-    def save_project(self,
-                     path: str | Path
-        ) -> Path:
+    def set_cfd_setup(self, setup: CfdSetup) -> None:
+        """Replace project-owned CFD settings from the editor panel."""
+
+        if self.surface is None:
+            return
+        reconciled = setup.for_boundary_ids(self.surface.boundaries)
+        if reconciled == self.cfd_setup:
+            return
+        self.cfd_setup = reconciled
+        self._set_dirty(True)
+
+    def save_project(self, path: str | Path) -> Path:
         """Persist the current edited surface and mark the session clean."""
 
         if self.surface is None:
@@ -538,6 +560,7 @@ class StudioSession(QObject):
             self.surface,
             self.source_path,
             self._opening_sources_for_project(),
+            self.cfd_setup,
         )
         self.project_path = project_path
         self.project_path_changed.emit(project_path)
@@ -545,9 +568,7 @@ class StudioSession(QObject):
         self.status_message.emit(f"Saved project to {project_path}")
         return project_path
 
-    def load_project(self,
-                     path: str | Path
-        ) -> SurfaceModel:
+    def load_project(self, path: str | Path) -> SurfaceModel:
         """Restore a saved project as a complete, clean session transition."""
 
         project_path = Path(path).expanduser().resolve()
@@ -566,6 +587,7 @@ class StudioSession(QObject):
         self.surface = surface
         self.summary = summary
         self.validation = validation
+        self.cfd_setup = project.cfd_setup
         self.openings = openings
         self._opening_sources = project.opening_sources
         self._cut_undo_stack.clear()
@@ -577,6 +599,7 @@ class StudioSession(QObject):
         self.source_changed.emit(str(display_path))
         self.project_path_changed.emit(project_path)
         self.surface_changed.emit(surface)
+        self.cfd_setup_changed.emit(self.cfd_setup)
         self.summary_changed.emit(summary)
         self.validation_changed.emit(validation)
         self.openings_changed.emit(openings)
@@ -586,10 +609,9 @@ class StudioSession(QObject):
         self.status_message.emit(f"Opened project {project_path.name}")
         return surface
 
-    def generate_volume_mesh(self,
-                             output_path: str | Path,
-                             target_size: float | None = None
-        ) -> GmshMeshSummary:
+    def generate_volume_mesh(
+        self, output_path: str | Path, target_size: float | None = None
+    ) -> GmshMeshSummary:
         """Generate a labeled tetrahedral mesh from the current surface."""
 
         if self.surface is None or self.validation is None:
@@ -607,7 +629,6 @@ class StudioSession(QObject):
         )
         self.mesh_generated.emit(summary)
         self.status_message.emit(
-            f"Generated {summary.num_tetrahedra:,} tetrahedra at "
-            f"{summary.output_path}"
+            f"Generated {summary.num_tetrahedra:,} tetrahedra at {summary.output_path}"
         )
         return summary

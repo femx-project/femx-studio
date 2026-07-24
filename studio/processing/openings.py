@@ -58,9 +58,7 @@ def _connected_vertices(adjacency: dict[int, set[int]]) -> list[set[int]]:
     return components
 
 
-def _order_loop(component: set[int],
-                adjacency: dict[int, set[int]]
-    ) -> tuple[int, ...]:
+def _order_loop(component: set[int], adjacency: dict[int, set[int]]) -> tuple[int, ...]:
     invalid_degrees = {
         point_id: len(adjacency[point_id])
         for point_id in component
@@ -80,7 +78,9 @@ def _order_loop(component: set[int],
         if current in ordered:
             raise OpeningDetectionError("boundary loop visits a point more than once")
         ordered.append(current)
-        candidates = sorted(adjacency[current] - ({previous} if previous is not None else set()))
+        candidates = sorted(
+            adjacency[current] - ({previous} if previous is not None else set())
+        )
         if not candidates:
             raise OpeningDetectionError("boundary loop terminates before closing")
         following = candidates[0]
@@ -89,13 +89,15 @@ def _order_loop(component: set[int],
         previous, current = current, following
 
     if len(ordered) != len(component):
-        raise OpeningDetectionError("boundary component contains multiple coupled loops")
+        raise OpeningDetectionError(
+            "boundary component contains multiple coupled loops"
+        )
     return tuple(ordered)
 
 
-def _loop_geometry(point_ids: tuple[int, ...],
-                   points: np.ndarray
-    ) -> tuple[float, float, tuple[float, float, float], tuple[float, float, float]]:
+def _loop_geometry(
+    point_ids: tuple[int, ...], points: np.ndarray
+) -> tuple[float, float, tuple[float, float, float], tuple[float, float, float]]:
     coordinates = points[np.asarray(point_ids, dtype=np.int64)]
     following = np.roll(coordinates, -1, axis=0)
     perimeter = float(np.linalg.norm(following - coordinates, axis=1).sum())

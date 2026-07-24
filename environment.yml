@@ -8,6 +8,17 @@ dependencies:
   - vtk>=9.2
   - gmsh>=4.12
   - python-gmsh>=4.12
+  - petsc>=3.19
+  - hdf5
+  - compilers
+  - cmake
+  - ninja
+  - pkg-config
+  - git
   - pytest>=8
   - pytest-qt>=4
   - pip
+  - pip:
+      - femx @ git+https://github.com/femx-project/femx.git@v0.4.0
+      - femx-cfd @ git+ssh://git@github.com/femx-project/femx-cfd.git@v0.4.0
+      - ruff==0.15.22

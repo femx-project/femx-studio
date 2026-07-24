@@ -1,8 +1,11 @@
 """Application theme tests."""
 
 import pytest
-from PySide6.QtGui import QPalette
+from PySide6.QtCore import QRect
+from PySide6.QtGui import QColor, QImage, QPainter, QPalette
+from PySide6.QtWidgets import QStyle, QStyleOption
 
+from studio.gui.main_window import _ConnectedProjectTreeStyle
 from studio.gui.theme import (
     DARK_STYLE_SHEET,
     LIGHT_STYLE_SHEET,
@@ -69,14 +72,15 @@ def test_dark_theme_sets_fusion_palette_and_widget_styles(qapp) -> None:
         ),
     ),
 )
-def test_named_themes_apply_coordinated_palettes(qapp,
-                                                  theme: StudioTheme,
-                                                  window: str,
-                                                  text: str,
-                                                  highlight: str,
-                                                  tab_accent: str,
-                                                  style_sheet: str
-    ) -> None:
+def test_named_themes_apply_coordinated_palettes(
+    qapp,
+    theme: StudioTheme,
+    window: str,
+    text: str,
+    highlight: str,
+    tab_accent: str,
+    style_sheet: str,
+) -> None:
     previous_palette = qapp.palette()
     previous_style_sheet = qapp.styleSheet()
     try:
@@ -98,6 +102,44 @@ def test_named_themes_apply_coordinated_palettes(qapp,
 def test_invalid_saved_theme_falls_back_to_dark() -> None:
     assert coerce_theme("retired-theme") is StudioTheme.DARK
     assert coerce_theme("black_and_white") is StudioTheme.DARK
+
+
+def test_project_tree_style_draws_vertical_connectors_only(qapp) -> None:
+    style = _ConnectedProjectTreeStyle()
+    option = QStyleOption()
+    option.rect = QRect(0, 0, 20, 20)
+    option.state = QStyle.StateFlag.State_Item | QStyle.StateFlag.State_Sibling
+    option.palette.setColor(QPalette.ColorRole.Text, QColor("white"))
+    image = QImage(20, 20, QImage.Format.Format_ARGB32)
+    image.fill(0)
+    painter = QPainter(image)
+
+    style.drawPrimitive(
+        QStyle.PrimitiveElement.PE_IndicatorBranch,
+        option,
+        painter,
+    )
+    painter.end()
+
+    assert image.pixelColor(9, 0).alpha() > 0
+    assert image.pixelColor(9, 19).alpha() > 0
+    assert image.pixelColor(19, 9).alpha() == 0
+
+    parent_option = QStyleOption(option)
+    parent_option.state |= QStyle.StateFlag.State_Children
+    parent_image = QImage(20, 20, QImage.Format.Format_ARGB32)
+    parent_image.fill(0)
+    parent_painter = QPainter(parent_image)
+    style.drawPrimitive(
+        QStyle.PrimitiveElement.PE_IndicatorBranch,
+        parent_option,
+        parent_painter,
+    )
+    parent_painter.end()
+
+    assert parent_image.pixelColor(9, 0).alpha() > 0
+    assert parent_image.pixelColor(9, 19).alpha() > 0
+    assert parent_image.pixelColor(19, 9).alpha() == 0
 
 
 @pytest.mark.parametrize("theme", tuple(StudioTheme))
