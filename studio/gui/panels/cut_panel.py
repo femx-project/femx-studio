@@ -128,6 +128,12 @@ class CutPanel(QWidget):
         self._surface_available = True
         self.set_active(False)
 
+    def clear(self) -> None:
+        """Restore the no-surface plane-cut state."""
+
+        self._surface_available = False
+        self.set_active(False)
+
     def set_active(self, active: bool) -> None:
         self.start_button.setEnabled(self._surface_available and not active)
         if not active:

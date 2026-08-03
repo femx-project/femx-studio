@@ -86,3 +86,11 @@ class OpeningsPanel(QWidget):
         else:
             self.status_value.setText("No uncapped openings")
         self.cap_all_button.setEnabled(bool(openings))
+
+    def clear(self) -> None:
+        """Restore the no-surface opening state."""
+
+        self.table.setRowCount(0)
+        self.status_value.setText("Load a surface to detect openings")
+        self.detect_button.setEnabled(False)
+        self.cap_all_button.setEnabled(False)

@@ -194,11 +194,19 @@ def test_project_restores_volume_mesh_target_and_cfd_result_reference(
     assert restored.volume_mesh_summary.output_path == generated.output_path
     assert restored.volume_mesh_reference is not None
     assert restored.volume_mesh_reference.target_size == 0.4
+    assert (
+        restored.volume_mesh_reference.geometry_revision_id
+        == restored.active_geometry_revision_id
+    )
     assert result_spy.count() == 1
     assert restored.cfd_result is not None
     assert restored.cfd_result.job_directory == job_directory.resolve()
     assert restored.cfd_result.result_directory == result_directory.resolve()
     assert restored.cfd_result.view == view
+    assert (
+        restored.cfd_result.geometry_revision_id
+        == restored.active_geometry_revision_id
+    )
     assert not restored.is_dirty
 
 
@@ -380,7 +388,7 @@ def test_applies_caps_and_undoes_plane_cut(tmp_path: Path) -> None:
     assert session.surface is original
     assert session.validation.is_valid_for_meshing
     assert surface_spy.count() == 3
-    assert undo_spy.at(1) == [False]
+    assert undo_spy.at(undo_spy.count() - 1) == [False]
 
 
 def test_undoes_multiple_plane_cuts_in_reverse_order(tmp_path: Path) -> None:
@@ -423,6 +431,8 @@ def test_saves_and_restores_an_edited_project_without_the_source_file(
     _write_stl(source_path)
     session = StudioSession()
     session.load_surface(source_path, "cm")
+    source_points = session.surface.points().copy()
+    source_boundaries = dict(session.surface.boundaries)
     cut = session.apply_plane_cut(
         origin=(0.0, 0.0, 1.0),
         normal=(0.0, 0.0, 1.0),
@@ -458,10 +468,216 @@ def test_saves_and_restores_an_edited_project_without_the_source_file(
     assert restored_session.cfd_setup == cfd_setup
     np.testing.assert_allclose(restored.points(), saved_points)
     assert len(restored_session.openings) == 1
+    assert restored_session.source_surface is not None
+    np.testing.assert_allclose(
+        restored_session.source_surface.points(),
+        source_points,
+    )
+    assert restored_session.source_surface.boundaries == source_boundaries
+    assert restored_session.can_revert_to_source
 
     capped = restored_session.cap_detected_openings()
     created_id = capped.created_boundary_ids[0]
     assert capped.surface.boundaries[created_id].source is BoundarySource.CUT
+
+    reverted = restored_session.revert_to_source()
+
+    np.testing.assert_allclose(reverted.points(), source_points)
+    assert reverted.boundaries == source_boundaries
+    assert restored_session.surface_is_source
+    assert not restored_session.can_revert_to_source
+    assert restored_session.is_dirty
+
+
+def test_switching_history_hides_and_restores_revision_resources(
+    tmp_path: Path,
+) -> None:
+    source_path = tmp_path / "vessel.stl"
+    mesh_path = tmp_path / "volume.msh"
+    _write_stl(source_path)
+    session = StudioSession()
+    source = session.load_surface(source_path)
+    session.generate_volume_mesh(mesh_path, 0.4)
+    session.set_cfd_result(tmp_path / "run", tmp_path / "run" / "result")
+    cfd_result = session.cfd_result
+    result_spy = QSignalSpy(session.cfd_result_changed)
+    session.apply_plane_cut(
+        origin=(0.0, 0.0, 1.0),
+        normal=(0.0, 0.0, 1.0),
+    )
+    assert session.volume_mesh_summary is None
+    assert result_spy.at(0) == [None]
+
+    reverted = session.revert_to_source()
+
+    assert reverted is source
+    assert session.volume_mesh_reference is not None
+    assert session.cfd_result is cfd_result
+    assert session.cfd_setup == CfdSetup().for_boundary_ids(source.boundaries)
+    assert session.volume_mesh_summary is not None
+    assert result_spy.at(result_spy.count() - 1) == [cfd_result]
+
+
+def test_saves_reopens_and_activates_intermediate_geometry_history(
+    tmp_path: Path,
+) -> None:
+    source_path = tmp_path / "vessel.stl"
+    project_path = tmp_path / "history.femxstudio"
+    _write_stl(source_path)
+    session = StudioSession()
+    session.load_surface(source_path)
+    cut = session.apply_plane_cut(
+        origin=(0.0, 0.0, 1.0),
+        normal=(0.0, 0.0, 1.0),
+    ).surface
+    session.detect_openings()
+    capped = session.cap_detected_openings().surface
+    session.save_project(project_path)
+
+    restored = StudioSession()
+    assert restored.load_project(project_path).num_triangles == capped.num_triangles
+    assert [revision.label for revision in restored.geometry_history] == [
+        "Source",
+        "Plane Cut 1",
+        "Caps 1",
+    ]
+
+    intermediate = restored.activate_geometry_revision("geometry-0001")
+
+    assert intermediate.num_triangles == cut.num_triangles
+    np.testing.assert_allclose(intermediate.points(), cut.points())
+    assert len(restored.geometry_history) == 3
+
+
+def test_processing_from_older_geometry_replaces_only_later_history(
+    tmp_path: Path,
+) -> None:
+    source_path = tmp_path / "vessel.stl"
+    _write_stl(source_path)
+    session = StudioSession()
+    session.load_surface(source_path)
+    session.apply_plane_cut(
+        origin=(0.0, 0.0, 1.0),
+        normal=(0.0, 0.0, 1.0),
+    )
+    session.detect_openings()
+    session.cap_detected_openings()
+    removed_revision_id = session.geometry_history[-1].revision_id
+    session.activate_geometry_revision("geometry-0001")
+
+    session.cap_detected_openings()
+
+    assert len(session.geometry_history) == 3
+    assert removed_revision_id not in {
+        revision.revision_id for revision in session.geometry_history
+    }
+    assert session.geometry_history[-1].label == "Caps 1"
+    assert session.geometry_history[-1].revision_id == "geometry-0003"
+
+
+def test_deleting_geometry_revision_removes_following_history_and_resources(
+    tmp_path: Path,
+) -> None:
+    source_path = tmp_path / "vessel.stl"
+    mesh_path = tmp_path / "mesh" / "volume.msh"
+    project_path = tmp_path / "trimmed.femxstudio"
+    run_directory = tmp_path / "run"
+    result_directory = run_directory / "result"
+    _write_stl(source_path)
+    result_directory.mkdir(parents=True)
+    result_marker = result_directory / "keep.txt"
+    result_marker.write_text("external CFD data")
+    session = StudioSession()
+    session.load_surface(source_path)
+    session.apply_plane_cut(
+        origin=(0.0, 0.0, 1.0),
+        normal=(0.0, 0.0, 1.0),
+    )
+    session.detect_openings()
+    session.cap_detected_openings()
+    session.generate_volume_mesh(mesh_path, 0.4)
+    session.set_cfd_result(run_directory, result_directory)
+    session.apply_plane_cut(
+        origin=(0.0, 0.0, 1.5),
+        normal=(0.0, 0.0, 1.0),
+    )
+
+    assert session.geometry_revision_deletion_summary("geometry-0002") == (
+        2,
+        True,
+        True,
+    )
+    removed = session.delete_geometry_revision("geometry-0002")
+
+    assert removed == ("geometry-0002", "geometry-0003")
+    assert tuple(
+        revision.revision_id for revision in session.geometry_history
+    ) == ("geometry-0000", "geometry-0001")
+    assert session.active_geometry_revision_id == "geometry-0001"
+    assert session.volume_mesh_reference is None
+    assert session.volume_mesh_summary is None
+    assert session.cfd_result is None
+    assert mesh_path.exists()
+    assert result_marker.read_text() == "external CFD data"
+    assert session.is_dirty
+
+    session.save_project(project_path)
+    restored = StudioSession()
+    restored.load_project(project_path)
+
+    assert tuple(
+        revision.revision_id for revision in restored.geometry_history
+    ) == ("geometry-0000", "geometry-0001")
+    assert restored.active_geometry_revision_id == "geometry-0001"
+    assert restored.volume_mesh_reference is None
+    assert restored.cfd_result is None
+
+
+def test_deleting_source_clears_session_without_deleting_external_files(
+    tmp_path: Path,
+) -> None:
+    source_path = tmp_path / "vessel.stl"
+    mesh_path = tmp_path / "mesh" / "volume.msh"
+    run_directory = tmp_path / "run"
+    result_directory = run_directory / "result"
+    _write_stl(source_path)
+    result_directory.mkdir(parents=True)
+    result_marker = result_directory / "keep.txt"
+    result_marker.write_text("external CFD data")
+    session = StudioSession()
+    session.load_surface(source_path)
+    session.generate_volume_mesh(mesh_path, 0.4)
+    session.set_cfd_result(run_directory, result_directory)
+    session.apply_plane_cut(
+        origin=(0.0, 0.0, 1.0),
+        normal=(0.0, 0.0, 1.0),
+    )
+    cleared_spy = QSignalSpy(session.session_cleared)
+
+    assert session.geometry_revision_deletion_summary("geometry-0000") == (
+        2,
+        True,
+        True,
+    )
+    removed = session.delete_geometry_revision("geometry-0000")
+
+    assert removed == ("geometry-0000", "geometry-0001")
+    assert session.source_path is None
+    assert session.project_path is None
+    assert session.surface is None
+    assert session.source_surface is None
+    assert session.geometry_history == ()
+    assert session.active_geometry_revision_id is None
+    assert session.summary is None
+    assert session.validation is None
+    assert session.volume_mesh_reference is None
+    assert session.cfd_result is None
+    assert session.cfd_setup == CfdSetup()
+    assert cleared_spy.count() == 1
+    assert not session.is_dirty
+    assert source_path.exists()
+    assert mesh_path.exists()
+    assert result_marker.read_text() == "external CFD data"
 
 
 def test_project_save_records_undetected_original_openings(tmp_path: Path) -> None:

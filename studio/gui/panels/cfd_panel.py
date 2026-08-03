@@ -230,7 +230,7 @@ class CfdPanel(QWidget):
 
         self.job_edit = QLineEdit()
         self.job_edit.setObjectName("cfdJobPathEdit")
-        self.job_edit.setPlaceholderText("Choose a new CFD job directory")
+        self.job_edit.setPlaceholderText("Choose a CFD job directory")
         self.job_edit.textChanged.connect(self._update_run_enabled)
         self.browse_button = QPushButton("Browse…")
         self.browse_button.setObjectName("browseCfdJobButton")
@@ -752,6 +752,15 @@ class CfdPanel(QWidget):
         self._update_setup_status()
         self._update_run_enabled()
 
+    def clear(self) -> None:
+        """Restore the no-surface CFD state without touching external files."""
+
+        self._surface = None
+        self._mesh = None
+        self.job_edit.clear()
+        self.set_result_available(False)
+        self.set_setup(CfdSetup())
+
     def update_length_unit(self, surface: SurfaceModel) -> None:
         """Refresh physical scales while preserving mesh and CFD configuration."""
 
@@ -1133,7 +1142,7 @@ class CfdPanel(QWidget):
         if set(self._mesh.boundary_physical_tags) != current_names:
             return "Boundary tags changed; regenerate or re-import the volume mesh"
         if not self.job_directory:
-            return "Choose a new empty CFD job directory"
+            return "Choose a CFD job directory"
         job_path = Path(self.job_directory).expanduser()
         try:
             if job_path.exists() and not job_path.is_dir():

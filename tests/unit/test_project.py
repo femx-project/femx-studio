@@ -6,6 +6,7 @@ from studio.model import (
     BoundarySource,
     CfdBoundaryConditionKind,
     CfdSetup,
+    GeometryRevision,
     SolverOption,
 )
 from studio.project import (
@@ -30,6 +31,8 @@ def test_loads_version_one_boundary_types_as_cfd_assignments(
         surface = current.read("surface.vtp")
     manifest["version"] = 1
     manifest.pop("cfd_setup")
+    manifest.pop("source_surface", None)
+    manifest.pop("geometry_history", None)
     legacy_kinds = {0: "wall", 1: "inlet", 2: "outlet"}
     for boundary in manifest["boundaries"]:
         boundary["kind"] = legacy_kinds[boundary["boundary_id"]]
@@ -46,6 +49,30 @@ def test_loads_version_one_boundary_types_as_cfd_assignments(
     assert conditions[0].kind is CfdBoundaryConditionKind.NO_SLIP
     assert conditions[1].kind is CfdBoundaryConditionKind.VELOCITY_INLET
     assert conditions[2].kind is CfdBoundaryConditionKind.PRESSURE
+
+
+def test_promotes_version_five_surface_to_current_history_without_source(
+    tmp_path: Path,
+) -> None:
+    current_path = tmp_path / "current.femxstudio"
+    legacy_path = tmp_path / "legacy-v5.femxstudio"
+    save_project(current_path, capped_cylinder_surface(), None, ())
+
+    with zipfile.ZipFile(current_path) as current:
+        manifest = json.loads(current.read("manifest.json"))
+        surface = current.read("surface.vtp")
+    manifest["version"] = 5
+    manifest.pop("source_surface", None)
+    with zipfile.ZipFile(legacy_path, "w", zipfile.ZIP_DEFLATED) as legacy:
+        legacy.writestr("manifest.json", json.dumps(manifest))
+        legacy.writestr("surface.vtp", surface)
+
+    project = load_project(legacy_path)
+
+    assert project.surface.num_triangles > 0
+    assert project.source_surface is None
+    assert not project.surface_is_source
+    assert [revision.label for revision in project.geometry_history] == ["Current"]
 
 
 def test_round_trips_named_solver_options(tmp_path: Path) -> None:
@@ -107,7 +134,7 @@ def test_round_trips_portable_external_mesh_and_cfd_result_paths(
 
     with zipfile.ZipFile(project_path) as archive:
         manifest = json.loads(archive.read("manifest.json"))
-    assert manifest["version"] == 5
+    assert manifest["version"] == 7
     assert manifest["volume_mesh"] == {
         "path": "mesh/volume.msh",
         "target_size": 0.0015,
@@ -170,3 +197,74 @@ def test_round_trips_direct_xdmf_result_path(tmp_path: Path) -> None:
         view,
         flow_path=moved_workspace / "cfd" / "flow.xdmf",
     )
+
+
+def test_round_trips_archived_source_surface_independently_of_current_surface(
+    tmp_path: Path,
+) -> None:
+    project_path = tmp_path / "source-surface.femxstudio"
+    source = capped_cylinder_surface(resolution=8)
+    current = capped_cylinder_surface(resolution=12)
+
+    save_project(
+        project_path,
+        current,
+        tmp_path / "missing-source.stl",
+        (),
+        source_surface=source,
+        surface_is_source=False,
+    )
+
+    with zipfile.ZipFile(project_path) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+        assert "source_surface.vtp" in archive.namelist()
+    restored = load_project(project_path)
+
+    assert manifest["geometry_history"]["active_revision_id"] == "geometry-0001"
+    assert restored.surface.num_triangles == current.num_triangles
+    assert restored.source_surface is not None
+    assert restored.source_surface.num_triangles == source.num_triangles
+    assert restored.source_surface.boundaries == source.boundaries
+    assert not restored.surface_is_source
+
+
+def test_round_trips_every_geometry_history_revision(tmp_path: Path) -> None:
+    project_path = tmp_path / "geometry-history.femxstudio"
+    source = capped_cylinder_surface(resolution=8)
+    cut = capped_cylinder_surface(resolution=10)
+    current = capped_cylinder_surface(resolution=12)
+    history = (
+        GeometryRevision("geometry-0000", "Source", "source", source),
+        GeometryRevision("geometry-0001", "Plane Cut 1", "plane_cut", cut),
+        GeometryRevision("geometry-0002", "Caps 1", "caps", current),
+    )
+
+    save_project(
+        project_path,
+        current,
+        None,
+        (),
+        geometry_history=history,
+        active_geometry_revision_id="geometry-0002",
+    )
+
+    with zipfile.ZipFile(project_path) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+        assert "source_surface.vtp" in archive.namelist()
+        assert "geometry_history/0001.vtp" in archive.namelist()
+    restored = load_project(project_path)
+
+    assert manifest["geometry_history"]["active_revision_id"] == "geometry-0002"
+    assert [revision.label for revision in restored.geometry_history] == [
+        "Source",
+        "Plane Cut 1",
+        "Caps 1",
+    ]
+    assert [
+        revision.surface.num_triangles for revision in restored.geometry_history
+    ] == [
+        source.num_triangles,
+        cut.num_triangles,
+        current.num_triangles,
+    ]
+    assert restored.active_geometry_revision_id == "geometry-0002"

@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QSettings
+from PySide6.QtWidgets import QMessageBox
 from vtk import vtkDoubleArray, vtkPoints, vtkTetra, vtkUnstructuredGrid
 
 from studio.gui import MainWindow
@@ -88,6 +89,20 @@ def test_view_displays_velocity_result_in_surface_units(qtbot) -> None:
     )
     assert green_dominant_colors < 48
 
+    view.set_flow_visible(False)
+
+    assert not view.flow_actor.GetVisibility()
+    assert not view.flow_scalar_bar.GetVisibility()
+    assert not view.flow_scalar_bar_widget.GetEnabled()
+    assert view.actor.GetProperty().GetRepresentationAsString() == "Surface"
+
+    view.set_flow_visible(True)
+
+    assert view.flow_actor.GetVisibility()
+    assert view.flow_scalar_bar.GetVisibility()
+    assert view.flow_scalar_bar_widget.GetEnabled()
+    assert view.actor.GetProperty().GetRepresentationAsString() == "Wireframe"
+
     view.set_flow_component("x")
 
     assert view.flow_lookup_table.GetVectorMode() == 1
@@ -120,6 +135,20 @@ def test_view_displays_velocity_result_in_surface_units(qtbot) -> None:
         view.flow_slice_valid_cells.GetOutput().GetPointData().GetArray("velocity")
         is not None
     )
+
+    view.set_flow_visible(False)
+
+    assert not view.flow_actor.GetVisibility()
+    assert not view.flow_scalar_bar.GetVisibility()
+    assert not view.flow_context_actor.GetVisibility()
+    assert not view.flow_slice_widget.GetEnabled()
+
+    view.set_flow_visible(True)
+
+    assert view.flow_actor.GetVisibility()
+    assert view.flow_scalar_bar.GetVisibility()
+    assert view.flow_context_actor.GetVisibility()
+    assert view.flow_slice_widget.GetEnabled()
 
     view.set_flow_slice_widget_visible(False)
 
@@ -461,8 +490,8 @@ def test_selecting_cfd_boundary_keeps_forward_cfd_workspace(qtbot) -> None:
     window.workspace_tabs.setCurrentIndex(2)
     assert window.project_tree.currentItem() is window.cfd_setup_item
     assert [
-        window.cfd_case_item.child(index).text(0)
-        for index in range(window.cfd_case_item.childCount())
+        window.cfd_item.child(index).text(0)
+        for index in range(window.cfd_item.childCount())
     ] == [
         "Physics",
         "Boundary Conditions",
@@ -520,8 +549,8 @@ def test_cfd_panel_explains_every_run_requirement(qtbot, tmp_path: Path) -> None
         "Generate or import a current volume mesh for CFD"
     )
     panel.set_mesh_summary(mesh)
-    assert panel.status_value.text() == "Choose a new empty CFD job directory"
-    assert panel.run_button.toolTip() == "Choose a new empty CFD job directory"
+    assert panel.status_value.text() == "Choose a CFD job directory"
+    assert panel.run_button.toolTip() == "Choose a CFD job directory"
 
     panel.job_edit.setText(str(tmp_path / "new-job"))
 
@@ -734,19 +763,7 @@ def test_main_window_prepares_user_selected_cfd_job_action(
     monkeypatch.setattr(
         window,
         "_choose_existing_cfd_job_action",
-        lambda _directory, _suggested: "create",
-    )
-
-    prepared = window._prepare_cfd_job_directory()
-
-    assert prepared == (tmp_path / "run-2", False)
-    assert window.cfd_panel.job_directory == str(tmp_path / "run-2")
-
-    window.cfd_panel.job_edit.setText(str(directory))
-    monkeypatch.setattr(
-        window,
-        "_choose_existing_cfd_job_action",
-        lambda _directory, _suggested: "replace",
+        lambda _directory: "replace",
     )
 
     assert window._prepare_cfd_job_directory() == (directory, True)
@@ -754,7 +771,33 @@ def test_main_window_prepares_user_selected_cfd_job_action(
     monkeypatch.setattr(
         window,
         "_choose_existing_cfd_job_action",
-        lambda _directory, _suggested: "cancel",
+        lambda _directory: "cancel",
     )
 
     assert window._prepare_cfd_job_directory() is None
+
+
+def test_existing_cfd_job_dialog_only_offers_replace_and_cancel(
+    qtbot,
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    window = MainWindow()
+    qtbot.addWidget(window)
+    observed: list[str] = []
+    monkeypatch.setattr(
+        "studio.gui.main_window.is_cfd_job_directory",
+        lambda _directory: True,
+    )
+
+    def choose_replace(dialog: QMessageBox) -> int:
+        buttons = {button.text(): button for button in dialog.buttons()}
+        observed.extend(buttons)
+        assert dialog.defaultButton() is buttons["Cancel"]
+        buttons["Replace"].click()
+        return 0
+
+    monkeypatch.setattr(QMessageBox, "exec", choose_replace)
+
+    assert window._choose_existing_cfd_job_action(tmp_path / "run") == "replace"
+    assert set(observed) == {"Replace", "Cancel"}

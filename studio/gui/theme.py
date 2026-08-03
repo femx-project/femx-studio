@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from enum import StrEnum
+from pathlib import Path
 
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication
@@ -377,20 +378,23 @@ QCheckBox {
     color: #e8e4db;
 }
 
-QCheckBox::indicator {
+QCheckBox::indicator,
+QTreeWidget#projectTree::indicator {
     width: 12px;
     height: 12px;
-    background-color: #1c2025;
+    background-color: transparent;
     border: 1px solid #4a525c;
     border-radius: 2px;
 }
 
-QCheckBox::indicator:hover {
+QCheckBox::indicator:hover,
+QTreeWidget#projectTree::indicator:hover {
     border-color: #6f95b9;
 }
 
-QCheckBox::indicator:checked {
-    background-color: #5f8fbb;
+QCheckBox::indicator:checked,
+QTreeWidget#projectTree::indicator:checked {
+    background-color: transparent;
     border-color: #7db1db;
 }
 
@@ -814,6 +818,10 @@ def _rgb(color: str) -> tuple[float, float, float]:
 
 _WORKSPACE_TAB_ACCENT = "#ff9f43"
 _VIEWER_FLUORESCENT_ACCENT = _rgb("#39ff88")
+_CHECKMARK_ICONS = {
+    StudioTheme.DARK: "checkbox-check-white.svg",
+    StudioTheme.LIGHT: "checkbox-check-black.svg",
+}
 
 
 _THEME_SPECS = {
@@ -1024,6 +1032,12 @@ def style_sheet_for(theme: StudioTheme | str) -> str:
 
     selected_theme = coerce_theme(theme)
     spec = _THEME_SPECS[selected_theme]
+    checkmark_path = (
+        Path(__file__).resolve().parents[1]
+        / "assets"
+        / "icons"
+        / _CHECKMARK_ICONS[selected_theme]
+    ).as_posix()
     replacements = _theme_replacements(selected_theme)
     style_sheet = re.sub(
         r"#[0-9a-f]{6}",
@@ -1048,6 +1062,12 @@ QToolButton:checked {{
     background-color: {spec.selection_overlay};
     color: {spec.selection_text};
     border-color: {spec.selection_border};
+}}
+
+QCheckBox::indicator:checked,
+QTreeWidget#projectTree::indicator:checked {{
+    background-color: transparent;
+    image: url("{checkmark_path}");
 }}
 
 QPushButton#capAllOpeningsButton,

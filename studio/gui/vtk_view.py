@@ -56,8 +56,8 @@ import vtkmodules.vtkRenderingOpenGL2  # noqa: F401  # register OpenGL backend
 from vtkmodules.vtkInteractionStyle import vtkInteractorStyleTrackballCamera
 
 from studio.gui.theme import DEFAULT_THEME, ViewerColors, viewer_colors_for
-from studio.model import BoundarySource, SurfaceModel
-from studio.processing import OpeningLoop
+from studio.model import BoundarySource, GeometryRevision, SurfaceModel
+from studio.processing import OpeningLoop, detect_openings
 
 
 _COLOR_ARRAY_NAME = "boundary_color"
@@ -243,9 +243,7 @@ class VtkSurfaceView(QWidget):
         self.flow_slice_cutter.SetCutFunction(self.flow_slice_plane)
         self.flow_slice_grid = vtkPlaneSource()
         self.flow_slice_probe = vtkProbeFilter()
-        self.flow_slice_probe.SetInputConnection(
-            self.flow_slice_grid.GetOutputPort()
-        )
+        self.flow_slice_probe.SetInputConnection(self.flow_slice_grid.GetOutputPort())
         self.flow_slice_probe.SetValidPointMaskArrayName("vtkValidPointMask")
         self.flow_slice_valid_cells = vtkThreshold()
         self.flow_slice_valid_cells.SetInputConnection(
@@ -259,9 +257,7 @@ class VtkSurfaceView(QWidget):
             "vtkValidPointMask",
         )
         self.flow_slice_valid_cells.SetUpperThreshold(0.5)
-        self.flow_slice_valid_cells.SetThresholdFunction(
-            vtkThreshold.THRESHOLD_UPPER
-        )
+        self.flow_slice_valid_cells.SetThresholdFunction(vtkThreshold.THRESHOLD_UPPER)
         self.flow_slice_valid_cells.SetAllScalars(True)
 
         self.flow_context_mapper = vtkDataSetMapper()
@@ -331,7 +327,15 @@ class VtkSurfaceView(QWidget):
         self.renderer.AddActor(self.selection_actor)
 
         self.surface: SurfaceModel | None = None
+        self.geometry_history: tuple[GeometryRevision, ...] = ()
+        self.active_geometry_revision_id: str | None = None
+        self.visible_geometry_revision_ids: set[str] = set()
+        self.geometry_comparison_mappers: dict[str, vtkPolyDataMapper] = {}
+        self.geometry_comparison_actors: dict[str, vtkActor] = {}
+        self.geometry_comparison_opening_mappers: dict[str, vtkPolyDataMapper] = {}
+        self.geometry_comparison_opening_actors: dict[str, vtkActor] = {}
         self.flow_data: vtkDataSet | None = None
+        self.flow_visible = False
         self.flow_display_scale = 1.0
         self.flow_component = "magnitude"
         self.flow_automatic_range = (0.0, 1.0)
@@ -427,13 +431,17 @@ class VtkSurfaceView(QWidget):
         self.renderer.SetBackground2(*colors.background_top)
         self.renderer.GradientBackgroundOn()
         self.actor.GetProperty().SetEdgeColor(*colors.edge)
+        dark_background = sum(colors.background) < 1.5
+        for actor in self.geometry_comparison_actors.values():
+            actor.GetProperty().SetEdgeColor(*colors.edge)
+        for actor in self.geometry_comparison_opening_actors.values():
+            actor.GetProperty().SetColor(*colors.openings)
         self.openings_actor.GetProperty().SetColor(*colors.openings)
         self.selection_actor.GetProperty().SetColor(*colors.selection)
         self.cut_representation.GetPlaneProperty().SetColor(*colors.cut_plane)
         self.flow_slice_representation.GetPlaneProperty().SetColor(*colors.cut_plane)
         self.flow_slice_representation.GetOutlineProperty().SetColor(*colors.cut_plane)
         self.flow_slice_representation.GetNormalProperty().SetColor(*colors.cut_plane)
-        dark_background = sum(colors.background) < 1.5
         label_color = (0.95, 0.95, 0.95) if dark_background else (0.08, 0.08, 0.08)
         context_color = (0.78, 0.82, 0.88) if dark_background else (0.22, 0.25, 0.29)
         self.flow_context_actor.GetProperty().SetColor(*context_color)
@@ -454,15 +462,45 @@ class VtkSurfaceView(QWidget):
             self.cancel_plane_cut()
         self._set_colored_surface(surface)
         self.flow_data = None
+        self.flow_visible = False
         self.flow_slice_widget.Off()
         self.flow_scalar_bar_widget.Off()
         self.flow_context_actor.SetVisibility(False)
         self.flow_actor.SetVisibility(False)
         self.flow_scalar_bar.SetVisibility(False)
-        self.actor.SetVisibility(True)
+        self.actor.GetProperty().SetRepresentationToSurface()
+        self.actor.GetProperty().SetOpacity(1.0)
+        self.actor.GetProperty().LightingOn()
+        self.actor.ForceTranslucentOff()
+        self.actor.ForceOpaqueOn()
+        self.actor.SetVisibility(
+            not self.geometry_history
+            or self.active_geometry_revision_id in self.visible_geometry_revision_ids
+        )
         self.set_selected_boundary(None, render=False)
         self.set_openings((), render=False)
         self.fit_to_view()
+
+    def clear(self) -> None:
+        """Remove Geometry and CFD data from the viewer."""
+
+        if self.cut_active:
+            self.cancel_plane_cut()
+        self.set_geometry_history((), "", set())
+        self.surface = None
+        self.display_poly_data = None
+        self.mapper.SetInputData(vtkPolyData())
+        self.actor.SetVisibility(False)
+        self.set_openings((), render=False)
+        self.set_selected_boundary(None, render=False)
+        self.flow_data = None
+        self.flow_visible = False
+        self.flow_slice_widget.Off()
+        self.flow_scalar_bar_widget.Off()
+        self.flow_context_actor.SetVisibility(False)
+        self.flow_actor.SetVisibility(False)
+        self.flow_scalar_bar.SetVisibility(False)
+        self._render_if_visible()
 
     def set_flow_result(self, flow: vtkDataSet, display_length_unit: str) -> None:
         """Show a CFD state colored by velocity magnitude."""
@@ -476,6 +514,7 @@ class VtkSurfaceView(QWidget):
             ) from error
 
         self.flow_data = flow
+        self.flow_visible = True
         self.flow_display_scale = display_scale
         self.flow_slice_cutter.SetInputData(flow)
         self.flow_slice_probe.SetSourceData(flow)
@@ -485,13 +524,159 @@ class VtkSurfaceView(QWidget):
         self._update_flow_slice()
         self.flow_actor.SetScale(display_scale)
         self.flow_context_actor.SetScale(display_scale)
-        self.flow_actor.SetVisibility(True)
-        self.flow_scalar_bar.SetVisibility(True)
-        self.flow_scalar_bar_widget.On()
-        self.actor.SetVisibility(False)
+        self._sync_flow_visibility()
+        self.actor.SetVisibility(
+            not self.geometry_history
+            or self.active_geometry_revision_id in self.visible_geometry_revision_ids
+        )
         self.openings_actor.SetVisibility(False)
         self.selection_actor.SetVisibility(False)
         self.fit_to_view()
+
+    def set_flow_visible(self, visible: bool) -> None:
+        """Show or hide the loaded CFD result without unloading its data."""
+
+        self.flow_visible = bool(visible)
+        self._sync_flow_visibility()
+        self._render_if_visible()
+
+    def _sync_flow_visibility(self) -> None:
+        visible = self.flow_data is not None and self.flow_visible
+        self.flow_actor.SetVisibility(visible)
+        self.flow_scalar_bar.SetVisibility(visible)
+        if visible:
+            self.flow_scalar_bar_widget.On()
+            self.actor.GetProperty().SetRepresentationToWireframe()
+            self.actor.GetProperty().SetOpacity(0.24)
+            self.actor.GetProperty().LightingOff()
+            self.actor.ForceOpaqueOff()
+            self.actor.ForceTranslucentOn()
+        else:
+            self.flow_scalar_bar_widget.Off()
+            self.actor.GetProperty().SetRepresentationToSurface()
+            self.actor.GetProperty().SetOpacity(1.0)
+            self.actor.GetProperty().LightingOn()
+            self.actor.ForceTranslucentOff()
+            self.actor.ForceOpaqueOn()
+        self.flow_context_actor.SetVisibility(
+            visible
+            and self.flow_slice_enabled
+            and self.flow_slice_context_visible
+        )
+        if visible and self.flow_slice_enabled and self.flow_slice_widget_visible:
+            self.flow_slice_widget.On()
+        else:
+            self.flow_slice_widget.Off()
+
+    def set_geometry_history(
+        self,
+        revisions: tuple[GeometryRevision, ...],
+        active_revision_id: str,
+        visible_revision_ids: set[str],
+    ) -> None:
+        """Display inactive revisions as normally shaded surface layers."""
+
+        previous_active_revision_id = self.active_geometry_revision_id
+        for actor in self.geometry_comparison_actors.values():
+            self.renderer.RemoveActor(actor)
+        for actor in self.geometry_comparison_opening_actors.values():
+            self.renderer.RemoveActor(actor)
+        self.geometry_comparison_mappers = {}
+        self.geometry_comparison_actors = {}
+        self.geometry_comparison_opening_mappers = {}
+        self.geometry_comparison_opening_actors = {}
+        self.geometry_history = tuple(revisions)
+        self.active_geometry_revision_id = active_revision_id
+        valid_ids = {revision.revision_id for revision in revisions}
+        self.visible_geometry_revision_ids = set(visible_revision_ids) & valid_ids
+
+        for revision in revisions:
+            if revision.revision_id == active_revision_id:
+                continue
+            mapper = vtkPolyDataMapper()
+            mapper.SetScalarModeToUseCellFieldData()
+            mapper.SelectColorArray(_COLOR_ARRAY_NAME)
+            mapper.SetColorModeToDirectScalars()
+            mapper.ScalarVisibilityOn()
+            mapper.SetInputData(self._colored_poly_data(revision.surface))
+            actor = vtkActor()
+            actor.SetMapper(mapper)
+            active_property = self.actor.GetProperty()
+            actor.GetProperty().SetInterpolationToFlat()
+            actor.GetProperty().SetOpacity(1.0)
+            actor.GetProperty().SetEdgeColor(*active_property.GetEdgeColor())
+            actor.GetProperty().SetEdgeOpacity(active_property.GetEdgeOpacity())
+            actor.GetProperty().SetLineWidth(active_property.GetLineWidth())
+            actor.GetProperty().SetEdgeVisibility(active_property.GetEdgeVisibility())
+            actor.GetProperty().LightingOn()
+            actor.ForceOpaqueOn()
+            actor.PickableOff()
+            actor.SetVisibility(
+                revision.revision_id in self.visible_geometry_revision_ids
+            )
+            self.renderer.AddActor(actor)
+            self.geometry_comparison_mappers[revision.revision_id] = mapper
+            self.geometry_comparison_actors[revision.revision_id] = actor
+
+            if revision.opening_sources:
+                openings = detect_openings(revision.surface)
+                opening_mapper = vtkPolyDataMapper()
+                opening_mapper.SetInputData(
+                    self._opening_overlay(revision.surface, openings)
+                )
+                opening_actor = vtkActor()
+                opening_actor.SetMapper(opening_mapper)
+                opening_actor.GetProperty().SetColor(
+                    *self.openings_actor.GetProperty().GetColor()
+                )
+                opening_actor.GetProperty().SetLineWidth(
+                    self.openings_actor.GetProperty().GetLineWidth()
+                )
+                opening_actor.PickableOff()
+                opening_actor.SetVisibility(
+                    revision.revision_id in self.visible_geometry_revision_ids
+                )
+                self.renderer.AddActor(opening_actor)
+                self.geometry_comparison_opening_mappers[revision.revision_id] = (
+                    opening_mapper
+                )
+                self.geometry_comparison_opening_actors[revision.revision_id] = (
+                    opening_actor
+                )
+
+        self.actor.SetVisibility(
+            self.surface is not None
+            and active_revision_id in self.visible_geometry_revision_ids
+        )
+        if previous_active_revision_id != active_revision_id:
+            self.openings_actor.SetVisibility(False)
+            self.selection_actor.SetVisibility(False)
+        else:
+            self._sync_active_overlay_visibility()
+        self._render_if_visible()
+
+    def set_geometry_revision_visible(
+        self,
+        revision_id: str,
+        visible: bool,
+    ) -> None:
+        """Show or hide one active or comparison Geometry revision."""
+
+        if visible:
+            self.visible_geometry_revision_ids.add(revision_id)
+        else:
+            self.visible_geometry_revision_ids.discard(revision_id)
+        if revision_id == self.active_geometry_revision_id:
+            self.actor.SetVisibility(bool(visible) and self.surface is not None)
+            self._sync_active_overlay_visibility()
+        else:
+            actor = self.geometry_comparison_actors.get(revision_id)
+            if actor is not None:
+                actor.SetVisibility(bool(visible))
+            opening_actor = self.geometry_comparison_opening_actors.get(revision_id)
+            if opening_actor is not None:
+                opening_actor.SetVisibility(bool(visible))
+        self._render_if_visible()
 
     def update_flow_result(self, flow: vtkDataSet) -> None:
         """Replace the displayed time level without resetting view controls."""
@@ -506,7 +691,7 @@ class VtkSurfaceView(QWidget):
         if self.flow_slice_enabled:
             self._move_flow_slice_plane()
             self.flow_context_actor.SetVisibility(
-                self.flow_slice_context_visible
+                self.flow_visible and self.flow_slice_context_visible
             )
         else:
             self.flow_mapper.SetInputData(flow)
@@ -570,7 +755,7 @@ class VtkSurfaceView(QWidget):
 
         self.flow_slice_widget_visible = bool(visible)
         if self.flow_data is not None and self.flow_slice_enabled:
-            if self.flow_slice_widget_visible:
+            if self.flow_visible and self.flow_slice_widget_visible:
                 self.flow_slice_widget.On()
             else:
                 self.flow_slice_widget.Off()
@@ -582,6 +767,7 @@ class VtkSurfaceView(QWidget):
         self.flow_slice_context_visible = bool(visible)
         self.flow_context_actor.SetVisibility(
             self.flow_data is not None
+            and self.flow_visible
             and self.flow_slice_enabled
             and self.flow_slice_context_visible
         )
@@ -597,10 +783,7 @@ class VtkSurfaceView(QWidget):
             return
 
         normal = _normalized(
-            tuple(
-                float(value)
-                for value in self.flow_slice_representation.GetNormal()
-            )
+            tuple(float(value) for value in self.flow_slice_representation.GetNormal())
         )
         lower, upper = self._flow_slice_projection_range(normal)
         target = lower + self.flow_slice_position * (upper - lower)
@@ -681,8 +864,10 @@ class VtkSurfaceView(QWidget):
         self.flow_slice_representation.SetOrigin(display_origin)
         self.flow_slice_representation.SetNormal(normal)
         self._move_flow_slice_plane()
-        self.flow_context_actor.SetVisibility(self.flow_slice_context_visible)
-        if self.flow_slice_widget_visible:
+        self.flow_context_actor.SetVisibility(
+            self.flow_visible and self.flow_slice_context_visible
+        )
+        if self.flow_visible and self.flow_slice_widget_visible:
             self.flow_slice_widget.On()
         else:
             self.flow_slice_widget.Off()
@@ -765,10 +950,7 @@ class VtkSurfaceView(QWidget):
             for corner in corners
         )
         vertical_positions = tuple(
-            sum(
-                (corner[index] - origin[index]) * vertical[index]
-                for index in range(3)
-            )
+            sum((corner[index] - origin[index]) * vertical[index] for index in range(3))
             for corner in corners
         )
         horizontal_minimum = min(horizontal_positions)
@@ -788,12 +970,10 @@ class VtkSurfaceView(QWidget):
             for index in range(3)
         )
         point_one = tuple(
-            corner[index] + horizontal_extent * horizontal[index]
-            for index in range(3)
+            corner[index] + horizontal_extent * horizontal[index] for index in range(3)
         )
         point_two = tuple(
-            corner[index] + vertical_extent * vertical[index]
-            for index in range(3)
+            corner[index] + vertical_extent * vertical[index] for index in range(3)
         )
         self.flow_slice_grid.SetOrigin(corner)
         self.flow_slice_grid.SetPoint1(point_one)
@@ -812,9 +992,7 @@ class VtkSurfaceView(QWidget):
             max(
                 2,
                 round(
-                    _SMOOTH_SLICE_LONGEST_RESOLUTION
-                    * vertical_extent
-                    / longest_extent
+                    _SMOOTH_SLICE_LONGEST_RESOLUTION * vertical_extent / longest_extent
                 ),
             )
         )
@@ -834,6 +1012,8 @@ class VtkSurfaceView(QWidget):
         """Show or hide every surface-triangle edge over the shaded model."""
 
         self.actor.GetProperty().SetEdgeVisibility(bool(visible))
+        for actor in self.geometry_comparison_actors.values():
+            actor.GetProperty().SetEdgeVisibility(bool(visible))
         self._render_if_visible()
 
     def set_mesh_edge_width(self, width: float) -> None:
@@ -842,6 +1022,8 @@ class VtkSurfaceView(QWidget):
         if not math.isfinite(width) or width <= 0.0:
             raise ValueError("mesh edge width must be positive and finite")
         self.actor.GetProperty().SetLineWidth(float(width))
+        for actor in self.geometry_comparison_actors.values():
+            actor.GetProperty().SetLineWidth(float(width))
         self._render_if_visible()
 
     def set_mesh_edge_opacity(self, opacity: float) -> None:
@@ -850,9 +1032,12 @@ class VtkSurfaceView(QWidget):
         if not math.isfinite(opacity) or not 0.0 <= opacity <= 1.0:
             raise ValueError("mesh edge opacity must be between zero and one")
         self.actor.GetProperty().SetEdgeOpacity(float(opacity))
+        for actor in self.geometry_comparison_actors.values():
+            actor.GetProperty().SetEdgeOpacity(float(opacity))
         self._render_if_visible()
 
-    def _set_colored_surface(self, surface: SurfaceModel) -> None:
+    @staticmethod
+    def _colored_poly_data(surface: SurfaceModel) -> vtkPolyData:
         surface.validate()
         boundary_ids = surface.boundary_ids()
         colors = vtkUnsignedCharArray()
@@ -867,10 +1052,12 @@ class VtkSurfaceView(QWidget):
         display.ShallowCopy(surface.poly_data)
         display.GetCellData().AddArray(colors)
         display.GetCellData().SetActiveScalars(_COLOR_ARRAY_NAME)
+        return display
 
+    def _set_colored_surface(self, surface: SurfaceModel) -> None:
         self.surface = surface
-        self.display_poly_data = display
-        self.mapper.SetInputData(display)
+        self.display_poly_data = self._colored_poly_data(surface)
+        self.mapper.SetInputData(self.display_poly_data)
 
     def start_plane_cut(self) -> None:
         """Show a draggable plane and preview the retained half-surface."""
@@ -982,9 +1169,43 @@ class VtkSurfaceView(QWidget):
         self.selection_edges.SetInputData(selection)
         self.selection_edges.Update()
         self.selection_poly_data = self.selection_edges.GetOutput()
-        self.selection_actor.SetVisibility(True)
+        self._sync_active_overlay_visibility()
         if render:
             self._render_if_visible()
+
+    @staticmethod
+    def _opening_overlay(
+        surface: SurfaceModel,
+        openings: tuple[OpeningLoop, ...],
+    ) -> vtkPolyData:
+        lines = vtkCellArray()
+        for opening in openings:
+            closed_ids = (*opening.point_ids, opening.point_ids[0])
+            lines.InsertNextCell(len(closed_ids), closed_ids)
+
+        overlay = vtkPolyData()
+        overlay.SetPoints(surface.poly_data.GetPoints())
+        overlay.SetLines(lines)
+        return overlay
+
+    def _active_geometry_is_visible(self) -> bool:
+        return bool(
+            self.surface is not None
+            and (
+                not self.geometry_history
+                or self.active_geometry_revision_id
+                in self.visible_geometry_revision_ids
+            )
+        )
+
+    def _sync_active_overlay_visibility(self) -> None:
+        active_visible = self._active_geometry_is_visible() and not self.cut_active
+        self.openings_actor.SetVisibility(active_visible and bool(self.openings))
+        self.selection_actor.SetVisibility(
+            active_visible
+            and self.selected_boundary_id is not None
+            and self.selection_poly_data is not None
+        )
 
     def set_openings(
         self, openings: tuple[OpeningLoop, ...], *, render: bool = True
@@ -999,17 +1220,10 @@ class VtkSurfaceView(QWidget):
                 self._render_if_visible()
             return
 
-        lines = vtkCellArray()
-        for opening in self.openings:
-            closed_ids = (*opening.point_ids, opening.point_ids[0])
-            lines.InsertNextCell(len(closed_ids), closed_ids)
-
-        overlay = vtkPolyData()
-        overlay.SetPoints(self.surface.poly_data.GetPoints())
-        overlay.SetLines(lines)
+        overlay = self._opening_overlay(self.surface, self.openings)
         self.openings_poly_data = overlay
         self.openings_mapper.SetInputData(overlay)
-        self.openings_actor.SetVisibility(True)
+        self._sync_active_overlay_visibility()
         if render:
             self._render_if_visible()
 

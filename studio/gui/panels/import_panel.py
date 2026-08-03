@@ -24,6 +24,7 @@ class ImportPanel(QWidget):
     browse_requested = Signal()
     import_requested = Signal(str, str)
     length_unit_changed = Signal(str)
+    activate_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -98,11 +99,24 @@ class ImportPanel(QWidget):
         summary.addRow("Dimensions", self.dimensions_value)
         summary.addRow("Surface area", self.area_value)
 
+        self.activate_button = QPushButton("Set as Active")
+        self.activate_button.setObjectName("setActiveGeometryButton")
+        self.activate_button.setToolTip(
+            "Use the selected Geometry history entry for subsequent operations"
+        )
+        self.activate_button.setEnabled(False)
+        self.activate_button.clicked.connect(self.activate_requested)
+        activation_layout = QHBoxLayout()
+        activation_layout.addStretch(1)
+        activation_layout.addWidget(self.activate_button)
+
         layout = QVBoxLayout(self)
         layout.addWidget(title)
         layout.addLayout(controls)
         layout.addSpacing(8)
         layout.addLayout(summary)
+        layout.addSpacing(8)
+        layout.addLayout(activation_layout)
 
     @property
     def length_unit(self) -> str:
@@ -119,6 +133,22 @@ class ImportPanel(QWidget):
         self.triangles_value.setText(f"{summary.num_triangles:,}")
         self.dimensions_value.setText(f"{dimensions} {unit}")
         self.area_value.setText(f"{summary.surface_area:.6g} {unit}²")
+
+    def set_activation_available(self, available: bool) -> None:
+        self.activate_button.setEnabled(bool(available))
+
+    def clear(self) -> None:
+        """Restore the no-source state after deleting Geometry Source."""
+
+        self.path_edit.clear()
+        for value in (
+            self.points_value,
+            self.triangles_value,
+            self.dimensions_value,
+            self.area_value,
+        ):
+            value.setText("—")
+        self.activate_button.setEnabled(False)
 
     def _request_import(self) -> None:
         path = self.path_edit.text().strip()

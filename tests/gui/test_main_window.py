@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFileIconProvider,
     QListView,
+    QMessageBox,
     QToolBar,
     QToolButton,
     QTreeView,
@@ -146,7 +147,11 @@ def test_main_window_loads_stl_and_updates_workflow_panels(
     assert window.meshing_panel.target_size_spin.suffix() == " cm"
     assert window.meshing_panel.generate_button.isEnabled()
     assert window.project_root_item.text(0) == "vessel"
-    assert window.source_surface_item.text(0) == "vessel.stl"
+    source_item = window._geometry_tree_items["geometry-0000"]
+    assert source_item.text(0) == "Source [Active]"
+    assert source_item.checkState(0) == Qt.CheckState.Checked
+    assert window.vtk_view.actor.GetVisibility()
+    assert window.vtk_view.geometry_comparison_actors == {}
     assert [
         window.boundaries_item.child(index).text(0)
         for index in range(window.boundaries_item.childCount())
@@ -197,12 +202,12 @@ def test_main_window_loads_ply(qtbot, tmp_path: Path) -> None:
     qtbot.addWidget(window)
 
     assert window.open_action.text() == "Open Mesh…"
-    assert window.open_cfd_result_action.text() == "Open Simulation Result…"
+    assert window.open_cfd_result_action.text() == "Open CFD Result…"
     assert [
         action.text()
         for action in window.file_menu.actions()
         if not action.isSeparator()
-    ][:3] == ["Open Mesh…", "Open Simulation Result…", "Open Project…"]
+    ][:3] == ["Open Mesh…", "Open CFD Result…", "Open Project…"]
     assert (
         window.import_panel.path_edit.placeholderText()
         == "Select an STL, PLY, or Gmsh MSH file"
@@ -337,6 +342,258 @@ def test_main_window_saves_and_reopens_an_edited_project(qtbot, tmp_path: Path) 
     assert not restored_window.session.is_dirty
 
 
+def test_main_window_compares_and_activates_geometry_history_entry(
+    qtbot,
+    tmp_path: Path,
+) -> None:
+    source_path = tmp_path / "vessel.stl"
+    _write_stl(source_path)
+    window = MainWindow()
+    qtbot.addWidget(window)
+    assert window.load_surface(str(source_path), "m")
+    source = window.session.source_surface
+    assert source is not None
+
+    window.session.apply_plane_cut(
+        origin=(0.0, 0.0, 1.0),
+        normal=(0.0, 0.0, 1.0),
+    )
+
+    source_item = window._geometry_tree_items["geometry-0000"]
+    cut_item = window._geometry_tree_items["geometry-0001"]
+    window.project_tree.setCurrentItem(source_item)
+    assert window.import_panel.activate_button.isEnabled()
+    source_item.setCheckState(0, Qt.CheckState.Checked)
+    comparison_actor = window.vtk_view.geometry_comparison_actors["geometry-0000"]
+    comparison_mapper = window.vtk_view.geometry_comparison_mappers["geometry-0000"]
+    assert comparison_actor.GetVisibility()
+    assert comparison_actor.GetProperty().GetOpacity() == pytest.approx(1.0)
+    assert comparison_mapper.GetScalarVisibility()
+    assert comparison_mapper.GetInput().GetCellData().GetArray("boundary_color")
+    window.vtk_view.set_mesh_edges_visible(True)
+    window.vtk_view.set_mesh_edge_width(0.4)
+    window.vtk_view.set_mesh_edge_opacity(0.35)
+    assert comparison_actor.GetProperty().GetEdgeVisibility()
+    assert comparison_actor.GetProperty().GetLineWidth() == pytest.approx(0.4)
+    assert comparison_actor.GetProperty().GetEdgeOpacity() == pytest.approx(0.35)
+    cut_item.setCheckState(0, Qt.CheckState.Unchecked)
+    assert not window.vtk_view.actor.GetVisibility()
+
+    window.import_panel.activate_button.click()
+
+    assert window.session.surface is source
+    assert window.session.surface_is_source
+    assert len(window.session.geometry_history) == 2
+    assert not window.import_panel.activate_button.isEnabled()
+    assert window._geometry_tree_items["geometry-0000"].text(0) == "Source [Active]"
+    assert window.vtk_view.actor.GetVisibility()
+    assert not window.vtk_view.geometry_comparison_actors[
+        "geometry-0001"
+    ].GetVisibility()
+
+
+def test_geometry_history_visibility_shows_only_matching_cut_openings(
+    qtbot,
+    tmp_path: Path,
+) -> None:
+    source_path = tmp_path / "vessel.stl"
+    _write_stl(source_path)
+    window = MainWindow()
+    qtbot.addWidget(window)
+    assert window.load_surface(str(source_path), "m")
+
+    window.session.apply_plane_cut(
+        origin=(0.0, 0.0, 1.0),
+        normal=(0.0, 0.0, 1.0),
+    )
+    window.session.apply_plane_cut(
+        origin=(0.0, 0.0, 1.5),
+        normal=(0.0, 0.0, 1.0),
+    )
+
+    first_cut_item = window._geometry_tree_items["geometry-0001"]
+    second_cut_item = window._geometry_tree_items["geometry-0002"]
+    first_cut_item.setCheckState(0, Qt.CheckState.Checked)
+    second_cut_item.setCheckState(0, Qt.CheckState.Unchecked)
+
+    first_cut_openings = window.vtk_view.geometry_comparison_opening_actors[
+        "geometry-0001"
+    ]
+    first_cut_overlay = window.vtk_view.geometry_comparison_opening_mappers[
+        "geometry-0001"
+    ].GetInput()
+    assert first_cut_openings.GetVisibility()
+    assert first_cut_overlay.GetNumberOfLines() == 1
+    assert first_cut_overlay.GetCell(0).GetBounds()[4:] == pytest.approx((1.0, 1.0))
+    assert not window.vtk_view.actor.GetVisibility()
+    assert not window.vtk_view.openings_actor.GetVisibility()
+
+    second_cut_item.setCheckState(0, Qt.CheckState.Checked)
+    assert window.vtk_view.actor.GetVisibility()
+    assert window.vtk_view.openings_actor.GetVisibility()
+
+
+def test_main_window_confirms_before_replacing_later_geometry_history(
+    qtbot,
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    source_path = tmp_path / "vessel.stl"
+    _write_stl(source_path)
+    window = MainWindow()
+    qtbot.addWidget(window)
+    assert window.load_surface(str(source_path), "m")
+    window.session.apply_plane_cut(
+        origin=(0.0, 0.0, 1.0),
+        normal=(0.0, 0.0, 1.0),
+    )
+    window.session.cap_detected_openings()
+    window.session.activate_geometry_revision("geometry-0001")
+    original_ids = tuple(
+        revision.revision_id for revision in window.session.geometry_history
+    )
+    monkeypatch.setattr(
+        QMessageBox,
+        "warning",
+        lambda *_args, **_kwargs: QMessageBox.StandardButton.Cancel,
+    )
+
+    assert not window.cap_openings()
+    assert (
+        tuple(revision.revision_id for revision in window.session.geometry_history)
+        == original_ids
+    )
+
+    monkeypatch.setattr(
+        QMessageBox,
+        "warning",
+        lambda *_args, **_kwargs: QMessageBox.StandardButton.Yes,
+    )
+    assert window.cap_openings()
+    assert tuple(
+        revision.revision_id for revision in window.session.geometry_history
+    ) == ("geometry-0000", "geometry-0001", "geometry-0003")
+
+
+def test_geometry_context_menu_offers_activation_and_cascade_delete(
+    qtbot,
+    tmp_path: Path,
+) -> None:
+    source_path = tmp_path / "vessel.stl"
+    _write_stl(source_path)
+    window = MainWindow()
+    qtbot.addWidget(window)
+    assert window.load_surface(str(source_path), "m")
+    window.session.apply_plane_cut(
+        origin=(0.0, 0.0, 1.0),
+        normal=(0.0, 0.0, 1.0),
+    )
+    source_item = window._geometry_tree_items["geometry-0000"]
+    window.project_tree.setCurrentItem(source_item)
+    menu = window._build_geometry_context_menu("geometry-0000")
+    actions = [(action.text(), action.isEnabled()) for action in menu.actions()]
+
+    assert (
+        window.project_tree.contextMenuPolicy()
+        == Qt.ContextMenuPolicy.CustomContextMenu
+    )
+    assert actions == [("Set as Active", True), ("Delete…", True)]
+
+
+def test_geometry_delete_warning_cascades_but_keeps_external_files(
+    qtbot,
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    source_path = tmp_path / "vessel.stl"
+    mesh_path = tmp_path / "mesh" / "volume.msh"
+    run_directory = tmp_path / "run"
+    result_directory = run_directory / "result"
+    _write_stl(source_path)
+    result_directory.mkdir(parents=True)
+    result_marker = result_directory / "keep.txt"
+    result_marker.write_text("external CFD data")
+    window = MainWindow()
+    qtbot.addWidget(window)
+    assert window.load_surface(str(source_path), "m")
+    window.session.apply_plane_cut(
+        origin=(0.0, 0.0, 1.0),
+        normal=(0.0, 0.0, 1.0),
+    )
+    window.session.detect_openings()
+    window.session.cap_detected_openings()
+    window.session.generate_volume_mesh(mesh_path, 0.4)
+    window.session.set_cfd_result(run_directory, result_directory)
+    warnings: list[tuple[str, str]] = []
+    responses = iter(
+        (QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Yes)
+    )
+
+    def confirm(_parent, title, text, *_args):
+        warnings.append((title, text))
+        return next(responses)
+
+    monkeypatch.setattr(QMessageBox, "warning", confirm)
+    assert not window._delete_geometry_revision("geometry-0002")
+    assert len(window.session.geometry_history) == 3
+    assert window.session.volume_mesh_reference is not None
+    assert window.session.cfd_result is not None
+    assert window._delete_geometry_revision("geometry-0002")
+
+    assert warnings[0][0] == "Delete Geometry and dependent data"
+    assert "- 1 Geometry entry" in warnings[0][1]
+    assert "- Volume mesh" in warnings[0][1]
+    assert "- CFD result" in warnings[0][1]
+    assert "will not be deleted" in warnings[0][1]
+    assert tuple(window._geometry_tree_items) == (
+        "geometry-0000",
+        "geometry-0001",
+    )
+    assert window.session.active_geometry_revision_id == "geometry-0001"
+    assert window.session.volume_mesh_reference is None
+    assert window.session.cfd_result is None
+    assert mesh_path.exists()
+    assert result_marker.read_text() == "external CFD data"
+
+
+def test_deleting_source_restores_empty_main_window(
+    qtbot,
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    source_path = tmp_path / "vessel.stl"
+    _write_stl(source_path)
+    window = MainWindow()
+    qtbot.addWidget(window)
+    assert window.load_surface(str(source_path), "m")
+    window.session.apply_plane_cut(
+        origin=(0.0, 0.0, 1.0),
+        normal=(0.0, 0.0, 1.0),
+    )
+    monkeypatch.setattr(
+        QMessageBox,
+        "warning",
+        lambda *_args, **_kwargs: QMessageBox.StandardButton.Yes,
+    )
+
+    assert window._delete_geometry_revision("geometry-0000")
+
+    assert window.session.surface is None
+    assert window.session.geometry_history == ()
+    assert window.project_root_item.text(0) == "Untitled"
+    assert [
+        window.geometry_item.child(index).text(0)
+        for index in range(window.geometry_item.childCount())
+    ] == ["No geometry loaded"]
+    assert window.vtk_view.surface is None
+    assert not window.vtk_view.actor.GetVisibility()
+    assert not window.save_project_action.isEnabled()
+    assert not window.save_project_as_action.isEnabled()
+    assert not window.remesh_panel.remesh_button.isEnabled()
+    assert not window.cut_panel.start_button.isEnabled()
+    assert source_path.exists()
+
+
 def test_main_window_reopens_saved_mesh_cfd_result_and_view_state(
     qtbot,
     tmp_path: Path,
@@ -382,6 +639,12 @@ def test_main_window_reopens_saved_mesh_cfd_result_and_view_state(
     assert window.cfd_flow_series.times == (0.0, 0.25)
     assert window.cfd_result_item is not None
     assert window.cfd_result_item.text(0) == "flow.xdmf"
+    assert window.cfd_result_item.checkState(0) == Qt.CheckState.Checked
+    assert (
+        window._geometry_tree_items["geometry-0000"].checkState(0)
+        == Qt.CheckState.Unchecked
+    )
+    assert not window.vtk_view.actor.GetVisibility()
     assert window.cfd_panel._result_available
     assert window.cfd_panel.velocity_component == "x"
     assert window.cfd_panel.fixed_color_range_checkbox.isChecked()
@@ -397,6 +660,10 @@ def test_main_window_reopens_saved_mesh_cfd_result_and_view_state(
     assert window.vtk_view.flow_component == "x"
     assert window.vtk_view.flow_range_fixed
     assert window.vtk_view.flow_slice_enabled
+    assert not window.vtk_view.actor.GetVisibility()
+    assert (
+        window.vtk_view.actor.GetProperty().GetRepresentationAsString() == "Wireframe"
+    )
     assert not window.session.is_dirty
 
 
@@ -420,6 +687,23 @@ def test_main_window_opens_and_reopens_a_direct_xdmf_result(
     assert window.cfd_flow_series.times == (0.0, 0.25)
     assert window.cfd_result_item is not None
     assert window.cfd_result_item.text(0) == "flow.xdmf"
+    assert window.cfd_result_item.checkState(0) == Qt.CheckState.Checked
+    active_item = window._geometry_tree_items["geometry-0000"]
+    assert active_item.checkState(0) == Qt.CheckState.Unchecked
+    assert not window.vtk_view.actor.GetVisibility()
+    window.cfd_result_item.setCheckState(0, Qt.CheckState.Unchecked)
+    assert not window.vtk_view.flow_actor.GetVisibility()
+    assert not window.vtk_view.flow_scalar_bar.GetVisibility()
+    active_item.setCheckState(0, Qt.CheckState.Checked)
+    assert window.vtk_view.actor.GetVisibility()
+    assert (
+        window.vtk_view.actor.GetProperty().GetRepresentationAsString() == "Surface"
+    )
+    window.cfd_result_item.setCheckState(0, Qt.CheckState.Checked)
+    assert active_item.checkState(0) == Qt.CheckState.Unchecked
+    assert not window.vtk_view.actor.GetVisibility()
+    assert window.vtk_view.flow_actor.GetVisibility()
+    assert window.vtk_view.flow_scalar_bar.GetVisibility()
     assert window.session.cfd_result is not None
     assert window.session.cfd_result.flow_path == flow_path.resolve()
     assert window.session.cfd_result.job_directory is None
@@ -566,7 +850,7 @@ def test_main_window_uses_black_client_title_bar(qtbot) -> None:
     assert [
         window.project_root_item.child(index).text(0)
         for index in range(window.project_root_item.childCount())
-    ] == ["Geometry", "Boundaries", "Mesh", "Simulation"]
+    ] == ["Geometry", "Boundaries", "Mesh", "CFD"]
     assert window.project_pane.minimumWidth() == 160
     assert window.project_pane.maximumWidth() == 230
     project_margins = window.project_pane.layout().contentsMargins()
@@ -605,6 +889,10 @@ def test_main_window_uses_black_client_title_bar(qtbot) -> None:
         window.mesh_item.child(index).text(0)
         for index in range(window.mesh_item.childCount())
     ] == ["Surface Mesh", "Volume Mesh"]
+    assert [
+        window.geometry_item.child(index).text(0)
+        for index in range(window.geometry_item.childCount())
+    ] == ["No geometry loaded"]
     assert window.project_root_item.isExpanded()
     assert not window.geometry_item.isExpanded()
     assert not window.boundaries_item.isExpanded()
@@ -1153,7 +1441,7 @@ def test_plane_cut_workflow_applies_caps_and_undoes(qtbot, tmp_path: Path) -> No
 
     assert not window.vtk_view.cut_active
     assert window.properties_stack.currentIndex() == 0
-    assert window.properties_page_title.text() == path.name
+    assert window.properties_page_title.text() == "Plane Cut 1 [Active]"
     assert window.project_tree.isEnabled()
     assert window.workspace_tabs.isEnabled()
     assert window.session.surface is not original
@@ -1207,6 +1495,7 @@ def test_remesh_panel_updates_complete_surface_and_undoes(
     original_triangle_count = original.num_triangles
     assert window.remesh_panel.remesh_button.isEnabled()
     assert window.remesh_panel.target_size_spin.suffix() == " mm"
+    assert not hasattr(window.remesh_panel, "smoothing_slider")
 
     window.remesh_panel.target_size_spin.setValue(0.35)
     window.remesh_panel.remesh_button.click()
