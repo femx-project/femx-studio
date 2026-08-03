@@ -1,0 +1,23 @@
+# Changelog
+
+All notable changes to femx-studio are documented in this file.
+
+## v0.2.0
+
+- Added forward CFD setup, execution, and result visualization through
+  femx-cfd.
+- Added tagged Gmsh volume-mesh import and direct XDMF/XMF result loading.
+- Added Geometry history for viewing, activating, and deleting cut, cap, and
+  remesh revisions.
+- Saved and restored volume meshes, CFD settings, results, and visualization
+  state in `.femxstudio` projects.
+- Changed the default coordinate unit to meters and allowed unit changes
+  without discarding geometry edits or CFD setup.
+- Improved surface-remesh quality and refined the mesh and CFD visualization
+  controls.
+
+## v0.1.0 
+
+- Initial release with vascular surface import, validation, cutting, capping,
+  surface remeshing, volume-mesh generation, project save/restore, and the Qt/
+  VTK desktop interface.
