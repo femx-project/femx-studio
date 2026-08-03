@@ -13,6 +13,7 @@ from studio.meshing import (
     load_gmsh_mesh as _load_gmsh_mesh,
 )
 from studio.model import Boundary, BoundarySource, CfdSetup, SurfaceModel
+from studio.project import CfdResultReference, CfdResultViewState, VolumeMeshReference
 from studio.project import load_project as _load_project
 from studio.project import save_project as _save_project
 from studio.processing import (
@@ -39,6 +40,18 @@ CutUndoState = tuple[
     tuple[OpeningLoop, ...],
     tuple[BoundarySource, ...],
 ]
+
+
+def _with_length_unit(surface: SurfaceModel, length_unit: str) -> SurfaceModel:
+    """Reinterpret unchanged surface coordinates in one length unit."""
+
+    if surface.length_unit == length_unit:
+        return surface
+    return SurfaceModel(
+        poly_data=surface.poly_data,
+        boundaries=surface.boundaries,
+        length_unit=length_unit,
+    )
 
 
 def _opening_signature(surface: SurfaceModel, opening: OpeningLoop) -> OpeningSignature:
@@ -122,6 +135,9 @@ class StudioSession(QObject):
     surface_remeshed = Signal(object)
     mesh_generated = Signal(object)
     cfd_setup_changed = Signal(object)
+    cfd_result_changed = Signal(object)
+    length_unit_changed = Signal(object)
+    project_resource_warning = Signal(str)
     status_message = Signal(str)
 
     def __init__(self, parent: QObject | None = None) -> None:
@@ -133,6 +149,9 @@ class StudioSession(QObject):
         self.summary: SurfaceSummary | None = None
         self.validation: SurfaceValidationReport | None = None
         self.cfd_setup = CfdSetup()
+        self.volume_mesh_summary: GmshMeshSummary | None = None
+        self.volume_mesh_reference: VolumeMeshReference | None = None
+        self.cfd_result: CfdResultReference | None = None
         self.openings: tuple[OpeningLoop, ...] = ()
         self._opening_sources: tuple[BoundarySource, ...] = ()
         self._cut_undo_stack: list[CutUndoState] = []
@@ -156,6 +175,17 @@ class StudioSession(QObject):
             return
         self.is_dirty = dirty
         self.dirty_changed.emit(dirty)
+
+    def _invalidate_derived_state(self, *, clear_mesh: bool = True) -> None:
+        """Drop mesh/result references made stale by a model edit."""
+
+        if clear_mesh:
+            self.volume_mesh_summary = None
+            self.volume_mesh_reference = None
+        had_result = self.cfd_result is not None
+        self.cfd_result = None
+        if had_result:
+            self.cfd_result_changed.emit(None)
 
     def _opening_sources_for_project(self) -> tuple[BoundarySource, ...]:
         """Return provenance for every geometric opening in the saved surface."""
@@ -186,7 +216,7 @@ class StudioSession(QObject):
         if had_undo:
             self.remesh_undo_available_changed.emit(False)
 
-    def load_surface(self, path: str | Path, length_unit: str = "mm") -> SurfaceModel:
+    def load_surface(self, path: str | Path, length_unit: str = "m") -> SurfaceModel:
         """Import a surface or Gmsh volume mesh and publish the session state."""
 
         source_path = Path(path).expanduser().resolve()
@@ -219,6 +249,13 @@ class StudioSession(QObject):
         self.summary = summary
         self.validation = validation
         self.cfd_setup = CfdSetup().for_boundary_ids(surface.boundaries)
+        self.volume_mesh_summary = imported_mesh
+        self.volume_mesh_reference = (
+            VolumeMeshReference(imported_mesh.output_path)
+            if imported_mesh is not None
+            else None
+        )
+        self.cfd_result = None
         self.openings = ()
         self._opening_sources = ()
         self._cut_undo_stack.clear()
@@ -250,10 +287,40 @@ class StudioSession(QObject):
             )
         return surface
 
-    def load_stl(self, path: str | Path, length_unit: str = "mm") -> SurfaceModel:
+    def load_stl(self, path: str | Path, length_unit: str = "m") -> SurfaceModel:
         """Backward-compatible alias for :meth:`load_surface`."""
 
         return self.load_surface(path, length_unit)
+
+    def set_length_unit(self, length_unit: str) -> SurfaceModel:
+        """Reinterpret the current coordinates without resetting edited state."""
+
+        if self.surface is None:
+            raise RuntimeError("load a surface before changing its length unit")
+        if self.surface.length_unit == length_unit:
+            return self.surface
+
+        surface = _with_length_unit(self.surface, length_unit)
+        summary = summarize_surface(surface)
+        self._cut_undo_stack = [
+            (_with_length_unit(previous, length_unit), openings, opening_sources)
+            for previous, openings, opening_sources in self._cut_undo_stack
+        ]
+        if self._surface_before_remesh is not None:
+            self._surface_before_remesh = _with_length_unit(
+                self._surface_before_remesh,
+                length_unit,
+            )
+
+        self.surface = surface
+        self.summary = summary
+        self._invalidate_derived_state(clear_mesh=False)
+
+        self.length_unit_changed.emit(surface)
+        self.summary_changed.emit(summary)
+        self._set_dirty(True)
+        self.status_message.emit(f"Interpreting unchanged coordinates as {length_unit}")
+        return surface
 
     def apply_plane_cut(
         self,
@@ -289,6 +356,7 @@ class StudioSession(QObject):
             keep_positive=keep_positive,
         )
         summary = summarize_surface(result.surface)
+        self._invalidate_derived_state()
 
         self._cut_undo_stack.append(
             (previous_surface, self.openings, self._opening_sources)
@@ -338,6 +406,7 @@ class StudioSession(QObject):
         surface, openings, opening_sources = self._cut_undo_stack.pop()
         summary = summarize_surface(surface)
         validation = validate_surface(surface)
+        self._invalidate_derived_state()
 
         self.surface = surface
         self._reconcile_cfd_setup(surface)
@@ -356,7 +425,7 @@ class StudioSession(QObject):
         self.status_message.emit("Undid the last plane cut")
         return surface
 
-    def load_ply(self, path: str | Path, length_unit: str = "mm") -> SurfaceModel:
+    def load_ply(self, path: str | Path, length_unit: str = "m") -> SurfaceModel:
         """Load a PLY through the generic surface-import path."""
 
         return self.load_surface(path, length_unit)
@@ -399,6 +468,7 @@ class StudioSession(QObject):
             boundary_sources=self._opening_sources,
         )
         summary = summarize_surface(result.surface)
+        self._invalidate_derived_state()
 
         self.surface = result.surface
         self._reconcile_cfd_setup(result.surface)
@@ -447,6 +517,7 @@ class StudioSession(QObject):
         self.status_message.emit("Remeshing the complete surface…")
         result = _remesh_surface(previous_surface, target_size)
         summary = summarize_surface(result.surface)
+        self._invalidate_derived_state()
         output_openings = detect_openings(result.surface)
         output_sources = _match_remeshed_opening_sources(
             previous_openings,
@@ -489,6 +560,7 @@ class StudioSession(QObject):
         opening_sources = self._opening_sources_before_remesh
         summary = summarize_surface(surface)
         validation = validate_surface(surface)
+        self._invalidate_derived_state()
 
         self.surface = surface
         self._reconcile_cfd_setup(surface)
@@ -533,6 +605,7 @@ class StudioSession(QObject):
             length_unit=self.surface.length_unit,
         )
 
+        self._invalidate_derived_state()
         self.surface = surface
         self.boundaries_changed.emit(surface)
         self._set_dirty(True)
@@ -547,6 +620,7 @@ class StudioSession(QObject):
         reconciled = setup.for_boundary_ids(self.surface.boundaries)
         if reconciled == self.cfd_setup:
             return
+        self._invalidate_derived_state(clear_mesh=False)
         self.cfd_setup = reconciled
         self._set_dirty(True)
 
@@ -561,6 +635,8 @@ class StudioSession(QObject):
             self.source_path,
             self._opening_sources_for_project(),
             self.cfd_setup,
+            volume_mesh=self.volume_mesh_reference,
+            cfd_result=self.cfd_result,
         )
         self.project_path = project_path
         self.project_path_changed.emit(project_path)
@@ -582,12 +658,37 @@ class StudioSession(QObject):
                 "project opening metadata does not match the saved surface"
             )
 
+        restored_mesh: GmshMeshSummary | None = None
+        mesh_warning: str | None = None
+        if project.volume_mesh is not None:
+            try:
+                imported = _load_gmsh_mesh(
+                    project.volume_mesh.path,
+                    surface.length_unit,
+                )
+                expected_names = {
+                    boundary.name for boundary in surface.boundaries.values()
+                }
+                if set(imported.summary.boundary_physical_tags) != expected_names:
+                    raise ValueError(
+                        "saved volume-mesh boundary tags do not match the project"
+                    )
+                restored_mesh = imported.summary
+            except Exception as error:
+                mesh_warning = (
+                    f"Saved volume mesh is unavailable: "
+                    f"{project.volume_mesh.path} ({error})"
+                )
+
         self.source_path = project.source_path
         self.project_path = project_path
         self.surface = surface
         self.summary = summary
         self.validation = validation
         self.cfd_setup = project.cfd_setup
+        self.volume_mesh_summary = restored_mesh
+        self.volume_mesh_reference = project.volume_mesh
+        self.cfd_result = project.cfd_result
         self.openings = openings
         self._opening_sources = project.opening_sources
         self._cut_undo_stack.clear()
@@ -605,6 +706,12 @@ class StudioSession(QObject):
         self.openings_changed.emit(openings)
         self.cut_undo_available_changed.emit(False)
         self.remesh_undo_available_changed.emit(False)
+        if restored_mesh is not None:
+            self.mesh_generated.emit(restored_mesh)
+        elif mesh_warning is not None:
+            self.project_resource_warning.emit(mesh_warning)
+        if self.cfd_result is not None:
+            self.cfd_result_changed.emit(self.cfd_result)
         self._set_dirty(False)
         self.status_message.emit(f"Opened project {project_path.name}")
         return surface
@@ -627,8 +734,77 @@ class StudioSession(QObject):
             output_path,
             MeshOptions(target_size=target_size),
         )
+        self.volume_mesh_summary = summary
+        self.volume_mesh_reference = VolumeMeshReference(
+            summary.output_path,
+            target_size,
+        )
+        self._invalidate_derived_state(clear_mesh=False)
         self.mesh_generated.emit(summary)
+        self._set_dirty(True)
         self.status_message.emit(
             f"Generated {summary.num_tetrahedra:,} tetrahedra at {summary.output_path}"
         )
         return summary
+
+    def set_cfd_result(
+        self,
+        job_directory: str | Path,
+        result_directory: str | Path,
+        view: CfdResultViewState | None = None,
+    ) -> CfdResultReference:
+        """Associate one completed external CFD result with the project."""
+
+        reference = CfdResultReference(
+            job_directory=Path(job_directory),
+            result_directory=Path(result_directory),
+            view=view or CfdResultViewState(),
+        )
+        if reference == self.cfd_result:
+            return reference
+        self.cfd_result = reference
+        self.cfd_result_changed.emit(reference)
+        self._set_dirty(True)
+        return reference
+
+    def set_cfd_flow_result(
+        self,
+        flow_path: str | Path,
+        view: CfdResultViewState | None = None,
+    ) -> CfdResultReference:
+        """Associate a directly opened XDMF trajectory with the project."""
+
+        reference = CfdResultReference(
+            job_directory=None,
+            result_directory=None,
+            view=view or CfdResultViewState(),
+            flow_path=Path(flow_path),
+        )
+        if reference == self.cfd_result:
+            return reference
+        self.cfd_result = reference
+        self.cfd_result_changed.emit(reference)
+        self._set_dirty(True)
+        return reference
+
+    def update_cfd_result_view(self, view: CfdResultViewState) -> None:
+        """Persist visualization controls for the associated CFD result."""
+
+        if self.cfd_result is None or self.cfd_result.view == view:
+            return
+        self.cfd_result = CfdResultReference(
+            job_directory=self.cfd_result.job_directory,
+            result_directory=self.cfd_result.result_directory,
+            view=view,
+            flow_path=self.cfd_result.flow_path,
+        )
+        self._set_dirty(True)
+
+    def clear_cfd_result(self) -> None:
+        """Forget a stale result while retaining the current volume mesh."""
+
+        if self.cfd_result is None:
+            return
+        self.cfd_result = None
+        self.cfd_result_changed.emit(None)
+        self._set_dirty(True)

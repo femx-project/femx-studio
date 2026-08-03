@@ -298,11 +298,14 @@ def remesh_surface(
         gmsh.model.mesh.removeDuplicateNodes()
         gmsh.model.mesh.createTopology(False, True)
         gmsh.model.mesh.classifySurfaces(
-            _FEATURE_ANGLE_RADIANS,
-            True,
-            True,
-            math.pi,
-            True,
+            angle=_FEATURE_ANGLE_RADIANS,
+            boundary=True,
+            # The imported boundary labels already define the wall and caps.
+            # Forcing single-map patches can add artificial curves and points
+            # that constrain coarse remeshing around an otherwise smooth rim.
+            forReparametrization=False,
+            curveAngle=math.pi,
+            exportDiscrete=True,
         )
         surface_boundaries = _classified_surface_boundaries(element_boundary_ids)
         gmsh.model.mesh.createGeometry()

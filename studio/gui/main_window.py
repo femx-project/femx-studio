@@ -80,7 +80,9 @@ from studio.integration import (
     CfdRuntime,
     CfdRuntimeError,
     CfdRuntimeLocator,
+    is_cfd_job_directory,
     load_cfd_result,
+    next_cfd_job_directory,
     write_cfd_job,
 )
 from studio.gui.property_section import PropertySection
@@ -102,7 +104,11 @@ from studio.gui.window_frame import (
 )
 from studio.meshing import GmshMeshSummary
 from studio.model import SurfaceModel
-from studio.project import PROJECT_EXTENSION
+from studio.project import (
+    PROJECT_EXTENSION,
+    CfdResultReference,
+    CfdResultViewState,
+)
 
 
 _PAGE_ROLE = int(Qt.ItemDataRole.UserRole)
@@ -353,7 +359,7 @@ def _configure_file_dialog(dialog: QFileDialog) -> None:
 
 
 class _CfdRuntimeDialog(QDialog):
-    """Configure one application-wide femx-forward override."""
+    """Configure one application-wide femx-cfd override."""
 
     def __init__(
         self, locator: CfdRuntimeLocator, parent: QWidget | None = None
@@ -371,7 +377,7 @@ class _CfdRuntimeDialog(QDialog):
 
         introduction = QLabel(
             "Studio detects a bundled, PATH-based, or neighboring Conda "
-            "femx-forward automatically. Select an executable only when "
+            "femx-cfd automatically. Select an executable only when "
             "automatic detection is unavailable or you want to override it."
         )
         introduction.setWordWrap(True)
@@ -443,7 +449,7 @@ class _CfdRuntimeDialog(QDialog):
             self.status_value.setText(str(error))
             return
         self.status_value.setText(
-            f"Detected {runtime.forward_executable} ({runtime.source})"
+            f"Detected {runtime.cfd_executable} ({runtime.source})"
         )
 
     def _browse(self) -> None:
@@ -451,9 +457,9 @@ class _CfdRuntimeDialog(QDialog):
         initial = current.parent if current.name else Path.home()
         dialog = QFileDialog(
             self,
-            "Select femx-forward",
+            "Select femx-cfd",
             str(initial),
-            "femx-forward executable (femx-forward femx-forward.exe);;All files (*)",
+            "femx-cfd executable (femx-cfd femx-cfd.exe);;All files (*)",
         )
         dialog.setFileMode(QFileDialog.FileMode.ExistingFile)
         dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptOpen)
@@ -472,7 +478,7 @@ class _CfdRuntimeDialog(QDialog):
             self.status_value.setText(f"Automatic detection failed: {error}")
             return
         self.status_value.setText(
-            f"Automatic detection found {runtime.forward_executable} "
+            f"Automatic detection found {runtime.cfd_executable} "
             f"({runtime.source}). Click OK to use it."
         )
 
@@ -491,9 +497,9 @@ class _CfdRuntimeDialog(QDialog):
         process.finished.connect(self._test_finished)
         self.test_button.setEnabled(False)
         self.automatic_button.setEnabled(False)
-        self.status_value.setText(f"Testing {runtime.forward_executable}…")
+        self.status_value.setText(f"Testing {runtime.cfd_executable}…")
         self._test_timer.start(5000)
-        process.start(str(runtime.forward_executable), ["--help"])
+        process.start(str(runtime.cfd_executable), ["--help"])
 
     def _complete_runtime_test(self, message: str) -> None:
         process = self._test_process
@@ -510,11 +516,11 @@ class _CfdRuntimeDialog(QDialog):
         if self._test_process is None:
             return
         if error is QProcess.ProcessError.FailedToStart:
-            message = "Could not start femx-forward"
+            message = "Could not start femx-cfd"
         elif error is QProcess.ProcessError.Crashed:
-            message = "femx-forward terminated unexpectedly"
+            message = "femx-cfd terminated unexpectedly"
         else:
-            message = f"femx-forward test failed: {error.name}"
+            message = f"femx-cfd test failed: {error.name}"
         self._complete_runtime_test(message)
 
     def _test_finished(
@@ -526,16 +532,16 @@ class _CfdRuntimeDialog(QDialog):
             return
         runtime = self._runtime_under_test
         if exit_status is not QProcess.ExitStatus.NormalExit:
-            self._complete_runtime_test("femx-forward terminated unexpectedly")
+            self._complete_runtime_test("femx-cfd terminated unexpectedly")
         elif exit_code != 0:
             self._complete_runtime_test(
-                f"femx-forward test failed with exit code {exit_code}"
+                f"femx-cfd test failed with exit code {exit_code}"
             )
         elif runtime is None:
-            self._complete_runtime_test("femx-forward test completed")
+            self._complete_runtime_test("femx-cfd test completed")
         else:
             self._complete_runtime_test(
-                f"femx-forward is available at {runtime.forward_executable}"
+                f"femx-cfd is available at {runtime.cfd_executable}"
             )
 
     def _test_timed_out(self) -> None:
@@ -544,7 +550,7 @@ class _CfdRuntimeDialog(QDialog):
             return
         process.blockSignals(True)
         process.kill()
-        self._complete_runtime_test("femx-forward test timed out")
+        self._complete_runtime_test("femx-cfd test timed out")
 
     def accept(self) -> None:
         try:
@@ -1190,9 +1196,34 @@ class MainWindow(QMainWindow):
         self.volume_mesh_output_item.setToolTip(0, str(path))
         self.volume_mesh_item.addChild(self.volume_mesh_output_item)
         self.volume_mesh_item.setExpanded(True)
+        reference = self.session.volume_mesh_reference
+        target_size = reference.target_size if reference is not None else None
+        self.meshing_panel.restore_generated_summary(summary, target_size)
+
+    def _handle_project_resource_warning(self, message: str) -> None:
+        """Keep a project usable while making an external-file failure visible."""
+
+        reference = self.session.volume_mesh_reference
+        if reference is not None and self.session.volume_mesh_summary is None:
+            if self.volume_mesh_output_item is not None:
+                self.volume_mesh_item.removeChild(self.volume_mesh_output_item)
+            self.volume_mesh_output_item = QTreeWidgetItem(
+                (f"{reference.path.name} (missing)",)
+            )
+            self._configure_project_item(
+                self.volume_mesh_output_item,
+                _VOLUME_MESH_PAGE,
+                _MESH_WORKSPACE,
+            )
+            self.volume_mesh_output_item.setToolTip(0, message)
+            self.volume_mesh_item.addChild(self.volume_mesh_output_item)
+            self.volume_mesh_item.setExpanded(True)
+            self.meshing_panel.set_error(message)
+        self._show_status_message(message)
+        self.activity_toggle.setChecked(True)
 
     def _build_actions(self) -> None:
-        self.open_action = QAction("Open Surface or Mesh…", self)
+        self.open_action = QAction("Open Mesh…", self)
         self.open_action.setObjectName("openSurfaceAction")
         self.open_action.setShortcut(QKeySequence.StandardKey.Open)
         self.open_action.triggered.connect(self._choose_surface)
@@ -1201,6 +1232,10 @@ class MainWindow(QMainWindow):
         self.open_project_action.setObjectName("openProjectAction")
         self.open_project_action.setShortcut(QKeySequence("Ctrl+Shift+O"))
         self.open_project_action.triggered.connect(self._choose_project)
+
+        self.open_cfd_result_action = QAction("Open Simulation Result…", self)
+        self.open_cfd_result_action.setObjectName("openCfdResultAction")
+        self.open_cfd_result_action.triggered.connect(self._choose_cfd_flow_result)
 
         self.save_project_action = QAction("Save Project", self)
         self.save_project_action.setObjectName("saveProjectAction")
@@ -1245,14 +1280,15 @@ class MainWindow(QMainWindow):
         self.cfd_runtime_action.setObjectName("cfdRuntimeAction")
         self.cfd_runtime_action.triggered.connect(self.configure_cfd_runtime)
 
-        file_menu = self.app_menu_bar.addMenu("File")
-        file_menu.addAction(self.open_action)
-        file_menu.addAction(self.open_project_action)
-        file_menu.addSeparator()
-        file_menu.addAction(self.save_project_action)
-        file_menu.addAction(self.save_project_as_action)
-        file_menu.addSeparator()
-        file_menu.addAction(exit_action)
+        self.file_menu = self.app_menu_bar.addMenu("File")
+        self.file_menu.addAction(self.open_action)
+        self.file_menu.addAction(self.open_cfd_result_action)
+        self.file_menu.addAction(self.open_project_action)
+        self.file_menu.addSeparator()
+        self.file_menu.addAction(self.save_project_action)
+        self.file_menu.addAction(self.save_project_as_action)
+        self.file_menu.addSeparator()
+        self.file_menu.addAction(exit_action)
 
         edit_menu = self.app_menu_bar.addMenu("Edit")
         edit_menu.addAction(self.undo_cut_action)
@@ -1291,7 +1327,8 @@ class MainWindow(QMainWindow):
         settings_menu.addAction(self.cfd_runtime_action)
 
         self.import_panel.browse_requested.connect(self._choose_surface)
-        self.import_panel.import_requested.connect(self.load_surface)
+        self.import_panel.import_requested.connect(self._apply_import_settings)
+        self.import_panel.length_unit_changed.connect(self.change_length_unit)
         self.openings_panel.detect_requested.connect(self.detect_openings)
         self.openings_panel.cap_all_requested.connect(self.cap_openings)
         self.cut_panel.start_requested.connect(self.start_plane_cut)
@@ -1310,21 +1347,17 @@ class MainWindow(QMainWindow):
             self._set_cfd_velocity_component
         )
         self.cfd_panel.color_range_changed.connect(self._set_cfd_color_range)
-        self.cfd_panel.slice_changed.connect(self.vtk_view.set_flow_slice)
+        self.cfd_panel.slice_changed.connect(self._set_cfd_slice)
         self.cfd_panel.slice_context_visibility_changed.connect(
-            self.vtk_view.set_flow_slice_context_visible
+            self._set_cfd_slice_context_visible
         )
-        self.cfd_panel.slice_position_changed.connect(
-            self.vtk_view.set_flow_slice_position
-        )
-        self.cfd_panel.slice_smoothing_changed.connect(
-            self.vtk_view.set_flow_slice_smoothing
-        )
+        self.cfd_panel.slice_position_changed.connect(self._set_cfd_slice_position)
+        self.cfd_panel.slice_smoothing_changed.connect(self._set_cfd_slice_smoothing)
         self.cfd_panel.slice_widget_visibility_changed.connect(
-            self.vtk_view.set_flow_slice_widget_visible
+            self._set_cfd_slice_widget_visible
         )
         self.vtk_view.flow_slice_position_changed.connect(
-            self.cfd_panel.set_slice_position
+            self._sync_cfd_slice_position_from_view
         )
         self.cfd_panel.time_step_changed.connect(self._set_cfd_result_time_step)
         self.cfd_panel.setup_changed.connect(self.session.set_cfd_setup)
@@ -1334,6 +1367,9 @@ class MainWindow(QMainWindow):
         )
         self.mesh_display_panel.edge_width_changed.connect(
             self.vtk_view.set_mesh_edge_width
+        )
+        self.mesh_display_panel.edge_opacity_changed.connect(
+            self.vtk_view.set_mesh_edge_opacity
         )
 
     def set_theme(self, theme: StudioTheme | str, *, emit_change: bool = True) -> None:
@@ -1391,6 +1427,11 @@ class MainWindow(QMainWindow):
         self.session.boundaries_changed.connect(self._update_project_surface)
         self.session.boundaries_changed.connect(self.cfd_panel.set_surface)
         self.session.cfd_setup_changed.connect(self.cfd_panel.set_setup)
+        self.session.cfd_result_changed.connect(self._restore_project_cfd_result)
+        self.session.length_unit_changed.connect(self._update_length_unit)
+        self.session.project_resource_warning.connect(
+            self._handle_project_resource_warning
+        )
         self.session.cut_undo_available_changed.connect(self._set_cut_undo_available)
         self.session.remesh_undo_available_changed.connect(
             self.remesh_panel.set_undo_available
@@ -1420,6 +1461,39 @@ class MainWindow(QMainWindow):
 
         self._cut_undo_available = available
         self.undo_cut_action.setEnabled(available and not self.vtk_view.cut_active)
+
+    def _apply_import_settings(self, path: str, length_unit: str) -> None:
+        """Load a new source or apply unit metadata to the current source."""
+
+        source_path = Path(path).expanduser().resolve()
+        if self.session.source_path == source_path and self.session.surface is not None:
+            self.change_length_unit(length_unit)
+            return
+        if not self._confirm_discard_changes("loading another surface"):
+            return
+        self.load_surface(str(source_path), length_unit)
+
+    def change_length_unit(self, length_unit: str) -> bool:
+        """Change coordinate interpretation without reloading the model."""
+
+        if self.session.surface is None:
+            return False
+        try:
+            self.session.set_length_unit(length_unit)
+        except Exception as error:
+            self._show_status_message("Length-unit change failed")
+            QMessageBox.critical(self, "Could not change length unit", str(error))
+            return False
+        return True
+
+    def _update_length_unit(self, surface: SurfaceModel) -> None:
+        """Refresh unit-dependent UI while retaining mesh and CFD settings."""
+
+        self.vtk_view.update_boundary_metadata(surface)
+        self.remesh_panel.set_surface(surface)
+        self.meshing_panel.update_length_unit(surface)
+        self.cfd_panel.update_length_unit(surface)
+        self._clear_project_cfd_result()
 
     def _choose_surface(self) -> None:
         if not self._confirm_discard_changes("opening another surface"):
@@ -1463,6 +1537,24 @@ class MainWindow(QMainWindow):
         dialog.deleteLater()
         if accepted and selected_files:
             self.open_project(selected_files[0])
+
+    def _choose_cfd_flow_result(self) -> None:
+        """Choose an XDMF trajectory without requiring job metadata."""
+
+        dialog = QFileDialog(
+            self,
+            "Open simulation result",
+            "",
+            "XDMF results (*.xdmf *.xmf);;All files (*)",
+        )
+        dialog.setFileMode(QFileDialog.FileMode.ExistingFile)
+        dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptOpen)
+        _configure_file_dialog(dialog)
+        accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        selected_files = dialog.selectedFiles() if accepted else []
+        dialog.deleteLater()
+        if accepted and selected_files:
+            self.open_cfd_flow_result(selected_files[0])
 
     def _choose_project_save_path(self) -> Path | None:
         """Return a project destination selected with the styled save dialog."""
@@ -1574,11 +1666,75 @@ class MainWindow(QMainWindow):
             return
         self.cfd_panel.set_runtime_status(
             True,
-            f"{runtime.source} · {runtime.forward_executable.name}",
+            f"{runtime.source} · {runtime.cfd_executable.name}",
         )
 
+    def _choose_existing_cfd_job_action(
+        self, directory: Path, suggested_directory: Path
+    ) -> str:
+        """Ask whether to create another run or replace a recognized one."""
+
+        dialog = QMessageBox(self)
+        dialog.setWindowTitle("CFD job directory is not empty")
+        dialog.setIcon(QMessageBox.Icon.Warning)
+        dialog.setText(f"{directory} is not empty.")
+        dialog.setInformativeText(
+            "Create a new run to preserve it, or replace all existing contents."
+        )
+        create_button = dialog.addButton(
+            f"Create {suggested_directory.name}",
+            QMessageBox.ButtonRole.AcceptRole,
+        )
+        replace_button = None
+        if is_cfd_job_directory(directory):
+            replace_button = dialog.addButton(
+                "Replace Existing Run",
+                QMessageBox.ButtonRole.DestructiveRole,
+            )
+        else:
+            dialog.setInformativeText(
+                "This is not a recognized femx-studio CFD job, so Studio will not "
+                "delete it. Create a new run instead."
+            )
+        cancel_button = dialog.addButton(QMessageBox.StandardButton.Cancel)
+        dialog.setDefaultButton(create_button)
+        dialog.setEscapeButton(cancel_button)
+        dialog.exec()
+        clicked = dialog.clickedButton()
+        dialog.deleteLater()
+        if clicked is create_button:
+            return "create"
+        if replace_button is not None and clicked is replace_button:
+            return "replace"
+        return "cancel"
+
+    def _prepare_cfd_job_directory(self) -> tuple[Path, bool] | None:
+        """Resolve a user-approved target and whether it may be replaced."""
+
+        directory = Path(self.cfd_panel.job_directory).expanduser()
+        try:
+            nonempty = directory.is_dir() and any(directory.iterdir())
+        except OSError as error:
+            raise OSError(
+                f"CFD job directory cannot be inspected: {directory}"
+            ) from error
+        if not nonempty:
+            return directory, False
+
+        suggested_directory = next_cfd_job_directory(directory)
+        action = self._choose_existing_cfd_job_action(
+            directory,
+            suggested_directory,
+        )
+        if action == "create":
+            self.cfd_panel.job_edit.setText(str(suggested_directory))
+            return suggested_directory, False
+        if action == "replace":
+            return directory, True
+        return None
+
     def run_cfd(self) -> bool:
-        """Create a portable job and start femx-forward asynchronously."""
+        """Create a portable job and start femx-cfd asynchronously."""
 
         surface = self.session.surface
         mesh = self.cfd_panel.mesh_summary
@@ -1597,17 +1753,24 @@ class MainWindow(QMainWindow):
                 runtime = self.cfd_runtime_locator.resolve()
             self.cfd_panel.set_runtime_status(
                 True,
-                f"{runtime.source} · {runtime.forward_executable.name}",
+                f"{runtime.source} · {runtime.cfd_executable.name}",
             )
             setup = self.cfd_panel.options
+            prepared_directory = self._prepare_cfd_job_directory()
+            if prepared_directory is None:
+                self._show_status_message("CFD run canceled")
+                return False
+            job_directory, replace_existing = prepared_directory
             files = write_cfd_job(
-                self.cfd_panel.job_directory,
+                job_directory,
                 surface,
                 mesh,
                 setup,
+                replace_existing=replace_existing,
             )
             self.cfd_job.command = runtime.command(setup.mpi_processes)
             self.cfd_job_files = files
+            self.session.clear_cfd_result()
             self._clear_project_cfd_result()
             self.cfd_panel.set_busy(True)
             self.activity_toggle.setChecked(True)
@@ -1642,8 +1805,87 @@ class MainWindow(QMainWindow):
             self._handle_cfd_failed(str(error))
             return
 
-        self.cfd_panel.set_completed(result.flow_path)
-        self.cfd_result_item = QTreeWidgetItem((result.flow_path.name,))
+        job_directory = (
+            self.cfd_job_files.directory
+            if self.cfd_job_files is not None
+            else result.directory.parent
+        )
+        self.session.set_cfd_result(
+            job_directory,
+            result.directory,
+            self.cfd_panel.result_view_state,
+        )
+        self._show_status_message(f"CFD completed: {result.flow_path}")
+
+    def _restore_project_cfd_result(self, reference: object) -> None:
+        """Load a completed external result associated with the active project."""
+
+        if not isinstance(reference, CfdResultReference):
+            self._clear_project_cfd_result()
+            return
+        if (
+            reference.flow_path is not None
+            and self.cfd_flow_series is not None
+            and self.cfd_flow_series.path == reference.flow_path
+            and self.cfd_result_item is not None
+            and self.cfd_panel.result_view_state == reference.view
+        ):
+            return
+        try:
+            if reference.flow_path is not None:
+                self._display_cfd_flow(reference.flow_path, reference.view)
+            else:
+                assert reference.result_directory is not None
+                result = load_cfd_result(reference.result_directory)
+                self._display_cfd_flow(result.flow_path, reference.view)
+        except Exception as error:
+            self._show_missing_cfd_result(reference, str(error))
+
+    def _show_missing_cfd_result(
+        self,
+        reference: CfdResultReference,
+        message: str,
+    ) -> None:
+        self._clear_project_cfd_result()
+        resource_path = reference.resource_path
+        self.cfd_result_item = QTreeWidgetItem(
+            (f"{resource_path.name} (missing)",)
+        )
+        self._configure_project_item(
+            self.cfd_result_item,
+            _CFD_PAGE,
+            _CFD_WORKSPACE,
+        )
+        detail = (
+            f"Saved CFD result is unavailable: {resource_path} ({message})"
+        )
+        self.cfd_result_item.setToolTip(0, detail)
+        self.cfd_results_item.addChild(self.cfd_result_item)
+        self.cfd_results_item.setExpanded(True)
+        self.cfd_panel.set_error(detail)
+        self._show_status_message(detail)
+        self.activity_toggle.setChecked(True)
+
+    def _display_cfd_flow(
+        self,
+        flow_path: str | Path,
+        state: CfdResultViewState,
+    ) -> None:
+        """Display one XDMF trajectory and restore its visualization controls."""
+
+        path = Path(flow_path).expanduser().resolve()
+        series = CfdFlowSeries(path)
+        selected_index = (
+            len(series.times) - 1
+            if state.time_step_index is None
+            else min(state.time_step_index, len(series.times) - 1)
+        )
+        flow = series.read_step(selected_index)
+
+        self._clear_project_cfd_result()
+        self.cfd_panel.restore_result_view_state(state)
+        self.cfd_panel.set_completed(path)
+        self.cfd_result_item = QTreeWidgetItem((path.name,))
         self._configure_project_item(
             self.cfd_result_item,
             _CFD_PAGE,
@@ -1654,33 +1896,53 @@ class MainWindow(QMainWindow):
             _CFD_SECTION_ROLE,
             CfdPanelPage.RESULTS.value,
         )
-        self.cfd_result_item.setToolTip(0, str(result.flow_path))
+        self.cfd_result_item.setToolTip(0, str(path))
         self.cfd_results_item.addChild(self.cfd_result_item)
         self.simulation_item.setExpanded(True)
         self.cfd_case_item.setExpanded(True)
         self.cfd_results_item.setExpanded(True)
         self.project_tree.setCurrentItem(self.cfd_result_item)
+        length_unit = (
+            self.session.surface.length_unit
+            if self.session.surface is not None
+            else "m"
+        )
+        self.vtk_view.set_flow_result(flow, length_unit)
+        self.vtk_view.set_flow_component(state.velocity_component)
+        self._sync_cfd_automatic_color_range()
+        self.vtk_view.set_flow_slice(
+            state.slice_visible,
+            state.slice_axis,
+            state.slice_position,
+        )
+        self.vtk_view.set_flow_slice_smoothing(state.slice_smoothing)
+        self.vtk_view.set_flow_slice_widget_visible(state.slice_widget_visible)
+        self.vtk_view.set_flow_slice_context_visible(state.slice_context_visible)
+        self.vtk_view.set_flow_color_range(
+            state.fixed_color_range,
+            state.color_range_minimum,
+            state.color_range_maximum,
+        )
+        self.cfd_flow_series = series
+        self.cfd_panel.set_result_times(series.times, selected_index)
+        self._show_status_message(f"Loaded CFD result: {path}")
+
+    def open_cfd_flow_result(self, path: str | Path) -> bool:
+        """Open a standalone XDMF trajectory and associate it when possible."""
+
+        flow_path = Path(path).expanduser().resolve()
         try:
-            series = CfdFlowSeries(result.flow_path)
-            flow = series.read_step(-1)
-            length_unit = (
-                self.session.surface.length_unit
-                if self.session.surface is not None
-                else "m"
-            )
-            self.vtk_view.set_flow_result(flow, length_unit)
-            self.vtk_view.set_flow_component(self.cfd_panel.velocity_component)
-            self._sync_cfd_automatic_color_range()
-            self.vtk_view.set_flow_slice(
-                self.cfd_panel.slice_checkbox.isChecked(),
-                self.cfd_panel.slice_axis,
-                self.cfd_panel.slice_position,
-            )
-            self.cfd_flow_series = series
-            self.cfd_panel.set_result_times(series.times)
+            self._display_cfd_flow(flow_path, CfdResultViewState())
+            if self.session.surface is not None:
+                self.session.set_cfd_flow_result(
+                    flow_path,
+                    self.cfd_panel.result_view_state,
+                )
         except Exception as error:
-            self._handle_cfd_message(f"Could not display CFD result: {error}")
-        self._show_status_message(f"CFD completed: {result.flow_path}")
+            self._show_status_message("Could not open CFD result")
+            QMessageBox.critical(self, "Could not open CFD result", str(error))
+            return False
+        return True
 
     def _set_cfd_result_time_step(self, index: int) -> None:
         """Display one saved XDMF time level without resetting the camera."""
@@ -1691,6 +1953,7 @@ class MainWindow(QMainWindow):
             flow = self.cfd_flow_series.read_step(index)
             self.vtk_view.update_flow_result(flow)
             self._sync_cfd_automatic_color_range()
+            self._sync_cfd_result_view_state()
         except Exception as error:
             self.cfd_panel.stop_result_playback()
             self._handle_cfd_message(
@@ -1700,6 +1963,7 @@ class MainWindow(QMainWindow):
     def _set_cfd_velocity_component(self, component: str) -> None:
         self.vtk_view.set_flow_component(component)
         self._sync_cfd_automatic_color_range()
+        self._sync_cfd_result_view_state()
 
     def _set_cfd_color_range(
         self,
@@ -1709,6 +1973,35 @@ class MainWindow(QMainWindow):
     ) -> None:
         self.vtk_view.set_flow_color_range(fixed, lower, upper)
         self._sync_cfd_automatic_color_range()
+        self._sync_cfd_result_view_state()
+
+    def _set_cfd_slice(self, enabled: bool, axis: str, position: float) -> None:
+        self.vtk_view.set_flow_slice(enabled, axis, position)
+        self._sync_cfd_result_view_state()
+
+    def _set_cfd_slice_position(self, position: float) -> None:
+        self.vtk_view.set_flow_slice_position(position)
+        self._sync_cfd_result_view_state()
+
+    def _sync_cfd_slice_position_from_view(self, position: float) -> None:
+        self.cfd_panel.set_slice_position(position)
+        self._sync_cfd_result_view_state()
+
+    def _set_cfd_slice_smoothing(self, smooth: bool) -> None:
+        self.vtk_view.set_flow_slice_smoothing(smooth)
+        self._sync_cfd_result_view_state()
+
+    def _set_cfd_slice_widget_visible(self, visible: bool) -> None:
+        self.vtk_view.set_flow_slice_widget_visible(visible)
+        self._sync_cfd_result_view_state()
+
+    def _set_cfd_slice_context_visible(self, visible: bool) -> None:
+        self.vtk_view.set_flow_slice_context_visible(visible)
+        self._sync_cfd_result_view_state()
+
+    def _sync_cfd_result_view_state(self) -> None:
+        if self.session.cfd_result is not None:
+            self.session.update_cfd_result_view(self.cfd_panel.result_view_state)
 
     def _sync_cfd_automatic_color_range(self) -> None:
         self.cfd_panel.set_automatic_color_range(*self.vtk_view.flow_automatic_range)
@@ -1722,7 +2015,7 @@ class MainWindow(QMainWindow):
         self.cfd_panel.set_canceled()
         self._show_status_message("CFD run canceled")
 
-    def load_surface(self, path: str, length_unit: str = "mm") -> bool:
+    def load_surface(self, path: str, length_unit: str = "m") -> bool:
         """Load a surface or volume mesh without terminating the GUI."""
 
         if self.vtk_view.cut_active:
@@ -1736,7 +2029,7 @@ class MainWindow(QMainWindow):
             return False
         return True
 
-    def load_stl(self, path: str, length_unit: str = "mm") -> bool:
+    def load_stl(self, path: str, length_unit: str = "m") -> bool:
         """Backward-compatible alias for :meth:`load_surface`."""
 
         return self.load_surface(path, length_unit)

@@ -148,5 +148,6 @@ def test_viewer_uses_one_fluorescent_highlight_across_themes(
 ) -> None:
     colors = viewer_colors_for(theme)
 
+    assert colors.edge == (0.0, 0.0, 0.0)
     assert colors.openings == colors.selection == colors.cut_plane
     assert colors.openings == pytest.approx((57 / 255, 1.0, 136 / 255))

@@ -15,6 +15,7 @@ from studio.model import (
     CfdBoundaryConditionKind,
     CfdSetup,
 )
+from studio.project import CfdResultViewState
 from tests.helpers import capped_cylinder_surface, open_cylinder_surface
 
 
@@ -74,6 +75,67 @@ def test_load_surface_dispatches_ply(tmp_path: Path) -> None:
     assert session.validation.is_valid_for_meshing
 
 
+def test_changes_length_unit_without_resetting_surface_or_cfd_setup(
+    tmp_path: Path,
+) -> None:
+    source_path = tmp_path / "vessel.stl"
+    project_path = tmp_path / "vessel.femxstudio"
+    _write_stl(source_path)
+    session = StudioSession()
+    original = session.load_surface(source_path, "mm")
+    session.update_boundary(1, "vessel_wall")
+    setup = CfdSetup(
+        density=1030.0,
+        dynamic_viscosity=0.004,
+        time_step=0.002,
+        end_time=0.2,
+        mpi_processes=3,
+        boundary_conditions=(
+            CfdBoundaryCondition(1, CfdBoundaryConditionKind.NO_SLIP),
+        ),
+    )
+    session.set_cfd_setup(setup)
+    session.save_project(project_path)
+    edited_boundaries = dict(session.surface.boundaries)
+    points = original.points().copy()
+    source_spy = QSignalSpy(session.source_changed)
+    surface_spy = QSignalSpy(session.surface_changed)
+    unit_spy = QSignalSpy(session.length_unit_changed)
+    cfd_spy = QSignalSpy(session.cfd_setup_changed)
+
+    changed = session.set_length_unit("m")
+
+    assert changed is session.surface
+    assert changed is not original
+    assert changed.poly_data is original.poly_data
+    np.testing.assert_allclose(changed.points(), points)
+    assert changed.boundaries == edited_boundaries
+    assert changed.length_unit == "m"
+    assert session.source_path == source_path.resolve()
+    assert session.project_path == project_path.resolve()
+    assert session.cfd_setup == setup
+    assert session.is_dirty
+    assert source_spy.count() == 0
+    assert surface_spy.count() == 0
+    assert unit_spy.count() == 1
+    assert cfd_spy.count() == 0
+
+
+def test_plane_cut_undo_keeps_changed_length_unit(tmp_path: Path) -> None:
+    path = tmp_path / "vessel.stl"
+    _write_stl(path)
+    session = StudioSession()
+    session.load_surface(path, "mm")
+    session.apply_plane_cut(
+        origin=(0.0, 0.0, 1.0),
+        normal=(0.0, 0.0, 1.0),
+    )
+
+    session.set_length_unit("m")
+
+    assert session.undo_plane_cut().length_unit == "m"
+
+
 def test_load_surface_dispatches_gmsh_mesh_and_publishes_it(
     tmp_path: Path,
 ) -> None:
@@ -96,6 +158,96 @@ def test_load_surface_dispatches_gmsh_mesh_and_publishes_it(
     }
     assert mesh_spy.count() == 1
     assert mesh_spy.at(0)[0].output_path == path.resolve()
+
+
+def test_project_restores_volume_mesh_target_and_cfd_result_reference(
+    tmp_path: Path,
+) -> None:
+    source_path = tmp_path / "vessel.stl"
+    mesh_path = tmp_path / "mesh" / "volume.msh"
+    project_path = tmp_path / "vessel.femxstudio"
+    job_directory = tmp_path / "cfd" / "run-001"
+    result_directory = job_directory / "result"
+    mesh_path.parent.mkdir()
+    result_directory.mkdir(parents=True)
+    _write_stl(source_path)
+    session = StudioSession()
+    session.load_surface(source_path)
+    generated = session.generate_volume_mesh(mesh_path, 0.4)
+    view = CfdResultViewState(
+        velocity_component="x",
+        time_step_index=1,
+        slice_visible=True,
+        slice_axis="z",
+        slice_position=0.25,
+    )
+    session.set_cfd_result(job_directory, result_directory, view)
+    session.save_project(project_path)
+    restored = StudioSession()
+    mesh_spy = QSignalSpy(restored.mesh_generated)
+    result_spy = QSignalSpy(restored.cfd_result_changed)
+
+    restored.load_project(project_path)
+
+    assert mesh_spy.count() == 1
+    assert restored.volume_mesh_summary is not None
+    assert restored.volume_mesh_summary.output_path == generated.output_path
+    assert restored.volume_mesh_reference is not None
+    assert restored.volume_mesh_reference.target_size == 0.4
+    assert result_spy.count() == 1
+    assert restored.cfd_result is not None
+    assert restored.cfd_result.job_directory == job_directory.resolve()
+    assert restored.cfd_result.result_directory == result_directory.resolve()
+    assert restored.cfd_result.view == view
+    assert not restored.is_dirty
+
+
+def test_session_associates_a_direct_xdmf_result(tmp_path: Path) -> None:
+    source_path = tmp_path / "vessel.stl"
+    flow_path = tmp_path / "results" / "flow.xdmf"
+    flow_path.parent.mkdir()
+    flow_path.write_text("<Xdmf/>", encoding="utf-8")
+    _write_stl(source_path)
+    session = StudioSession()
+    session.load_surface(source_path)
+    result_spy = QSignalSpy(session.cfd_result_changed)
+    view = CfdResultViewState(velocity_component="z", time_step_index=1)
+
+    reference = session.set_cfd_flow_result(flow_path, view)
+
+    assert reference.flow_path == flow_path.resolve()
+    assert reference.job_directory is None
+    assert reference.result_directory is None
+    assert reference.view == view
+    assert session.cfd_result == reference
+    assert result_spy.count() == 1
+    assert session.is_dirty
+
+
+def test_project_opens_with_warning_when_saved_mesh_is_missing(
+    tmp_path: Path,
+) -> None:
+    source_path = tmp_path / "vessel.stl"
+    mesh_path = tmp_path / "volume.msh"
+    project_path = tmp_path / "vessel.femxstudio"
+    _write_stl(source_path)
+    session = StudioSession()
+    session.load_surface(source_path)
+    session.generate_volume_mesh(mesh_path, 0.4)
+    session.save_project(project_path)
+    mesh_path.unlink()
+    restored = StudioSession()
+    warning_spy = QSignalSpy(restored.project_resource_warning)
+
+    surface = restored.load_project(project_path)
+
+    assert surface.num_triangles > 0
+    assert restored.volume_mesh_summary is None
+    assert restored.volume_mesh_reference is not None
+    assert restored.volume_mesh_reference.path == mesh_path.resolve()
+    assert warning_spy.count() == 1
+    assert "Saved volume mesh is unavailable" in warning_spy.at(0)[0]
+    assert not restored.is_dirty
 
 
 def test_load_surface_rejects_unsupported_extension(tmp_path: Path) -> None:

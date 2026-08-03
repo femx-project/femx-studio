@@ -24,10 +24,10 @@ class CfdJobState(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class CfdCommand:
-    """Executable and prefix arguments used to launch femx-forward."""
+    """Executable and prefix arguments used to launch a femx-cfd run."""
 
-    program: str = "femx-forward"
-    prefix_arguments: tuple[str, ...] = ()
+    program: str = "femx-cfd"
+    prefix_arguments: tuple[str, ...] = ("run",)
 
     def __post_init__(self) -> None:
         if not self.program:
@@ -35,7 +35,7 @@ class CfdCommand:
 
 
 class CfdJob(QObject):
-    """Start, monitor, and cancel one femx-forward child process."""
+    """Start, monitor, and cancel one femx-cfd child process."""
 
     state_changed = Signal(str)
     progress_received = Signal(object)
@@ -86,7 +86,7 @@ class CfdJob(QObject):
     def start(
         self, case_path: str | Path, output_path: str | Path | None = None
     ) -> None:
-        """Start femx-forward with JSON progress enabled."""
+        """Start a femx-cfd run with JSON progress enabled."""
 
         if self.is_active:
             raise RuntimeError("a CFD job is already active")
@@ -182,6 +182,8 @@ class CfdJob(QObject):
         if not isinstance(event, dict) or not isinstance(event.get("type"), str):
             self.message_received.emit(line)
             return
+        if event["type"] == "error" and isinstance(event.get("message"), str):
+            self._failure_message = str(event["message"])
         self.progress_received.emit(event)
 
     def _flush_buffers(self) -> None:
@@ -209,7 +211,7 @@ class CfdJob(QObject):
             self.canceled.emit()
             return
         if exit_status != QProcess.ExitStatus.NormalExit or exit_code != 0:
-            message = self._failure_message or f"femx-forward exited with {exit_code}"
+            message = self._failure_message or f"femx-cfd exited with {exit_code}"
             self._finish_failed(message)
             return
 

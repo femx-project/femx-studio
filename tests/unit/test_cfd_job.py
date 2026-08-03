@@ -52,13 +52,30 @@ def test_job_streams_json_progress_and_diagnostics(qtbot, tmp_path: Path) -> Non
 
 
 def test_job_reports_failure_to_start(qtbot, tmp_path: Path) -> None:
-    job = CfdJob(CfdCommand(str(tmp_path / "missing-femx-forward")))
+    job = CfdJob(CfdCommand(str(tmp_path / "missing-femx-cfd")))
 
     with qtbot.waitSignal(job.failed, timeout=5000) as failed:
         job.start(_case(tmp_path))
 
     assert job.state == CfdJobState.FAILED
     assert failed.args[0]
+
+
+def test_job_reports_structured_femx_cfd_error(qtbot, tmp_path: Path) -> None:
+    script = _script(
+        tmp_path,
+        "import json, sys\n"
+        "print(json.dumps({'type': 'error', 'message': 'invalid case'}), "
+        "flush=True)\n"
+        "sys.exit(1)\n",
+    )
+    job = CfdJob(CfdCommand(sys.executable, (str(script),)))
+
+    with qtbot.waitSignal(job.failed, timeout=5000) as failed:
+        job.start(_case(tmp_path))
+
+    assert job.state == CfdJobState.FAILED
+    assert failed.args == ["invalid case"]
 
 
 def test_job_can_cancel_running_process(qtbot, tmp_path: Path) -> None:

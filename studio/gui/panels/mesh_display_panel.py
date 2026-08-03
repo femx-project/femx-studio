@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QFormLayout,
     QLabel,
+    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
@@ -19,6 +20,7 @@ class MeshDisplayPanel(QWidget):
 
     edges_visible_changed = Signal(bool)
     edge_width_changed = Signal(float)
+    edge_opacity_changed = Signal(float)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -44,9 +46,24 @@ class MeshDisplayPanel(QWidget):
         self.edge_width_spin.setEnabled(False)
         self.edge_width_spin.valueChanged.connect(self.edge_width_changed.emit)
 
+        self.edge_opacity_spin = QSpinBox()
+        self.edge_opacity_spin.setObjectName("meshEdgeOpacitySpin")
+        self.edge_opacity_spin.setRange(0, 100)
+        self.edge_opacity_spin.setSingleStep(5)
+        self.edge_opacity_spin.setValue(60)
+        self.edge_opacity_spin.setSuffix(" %")
+        self.edge_opacity_spin.setToolTip(
+            "Reduce opacity when dense black edges obscure the surface colors"
+        )
+        self.edge_opacity_spin.setEnabled(False)
+        self.edge_opacity_spin.valueChanged.connect(
+            lambda value: self.edge_opacity_changed.emit(value / 100.0)
+        )
+
         options = QFormLayout()
         options.addRow("Edges", self.edges_checkbox)
         options.addRow("Line width", self.edge_width_spin)
+        options.addRow("Line opacity", self.edge_opacity_spin)
 
         layout = QVBoxLayout(self)
         layout.addWidget(title)
@@ -58,7 +75,9 @@ class MeshDisplayPanel(QWidget):
         with QSignalBlocker(self.edges_checkbox):
             self.edges_checkbox.setChecked(visible)
         self.edge_width_spin.setEnabled(visible)
+        self.edge_opacity_spin.setEnabled(visible)
 
     def _edges_toggled(self, visible: bool) -> None:
         self.edge_width_spin.setEnabled(visible)
+        self.edge_opacity_spin.setEnabled(visible)
         self.edges_visible_changed.emit(visible)

@@ -43,3 +43,16 @@ def test_imports_tetrahedra_and_physical_surface_names(
     )
     assert imported.surface.length_unit == "cm"
     assert validate_surface(imported.surface).is_valid_for_meshing
+
+
+def test_imports_gmsh_in_meters_by_default(tmp_path: Path) -> None:
+    path = tmp_path / "labeled.msh"
+    generate_mesh(
+        capped_cylinder_surface(resolution=12),
+        path,
+        MeshOptions(target_size=0.4),
+    )
+
+    imported = load_gmsh_mesh(path)
+
+    assert imported.surface.length_unit == "m"

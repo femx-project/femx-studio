@@ -137,7 +137,7 @@ def _surface_model(
     return SurfaceModel(poly_data, boundaries, length_unit)
 
 
-def load_gmsh_mesh(path: str | Path, length_unit: str = "mm") -> ImportedGmshMesh:
+def load_gmsh_mesh(path: str | Path, length_unit: str = "m") -> ImportedGmshMesh:
     """Read a first-order tetrahedral MSH with labeled physical surfaces."""
 
     source = Path(path).expanduser().resolve()

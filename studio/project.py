@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 import tempfile
 import zipfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from vtk import vtkPolyData, vtkXMLPolyDataReader, vtkXMLPolyDataWriter
@@ -25,14 +26,109 @@ from studio.model import (
 
 PROJECT_EXTENSION = ".femxstudio"
 _FORMAT_NAME = "femx-studio-project"
-_FORMAT_VERSION = 3
-_SUPPORTED_FORMAT_VERSIONS = frozenset({1, 2, _FORMAT_VERSION})
+_FORMAT_VERSION = 5
+_SUPPORTED_FORMAT_VERSIONS = frozenset({1, 2, 3, 4, _FORMAT_VERSION})
 _MANIFEST_NAME = "manifest.json"
 _SURFACE_NAME = "surface.vtp"
 
 
 class ProjectFormatError(ValueError):
     """Raised when a project archive is missing or contains invalid data."""
+
+
+@dataclass(frozen=True, slots=True)
+class VolumeMeshReference:
+    """External volume mesh and the options used to create it."""
+
+    path: Path
+    target_size: float | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "path", Path(self.path).expanduser().resolve())
+        if self.target_size is not None and (
+            not math.isfinite(self.target_size) or self.target_size <= 0.0
+        ):
+            raise ValueError("mesh target_size must be positive and finite")
+
+
+@dataclass(frozen=True, slots=True)
+class CfdResultViewState:
+    """Persisted controls for reopening one CFD result visualization."""
+
+    velocity_component: str = "magnitude"
+    fixed_color_range: bool = False
+    color_range_minimum: float = 0.0
+    color_range_maximum: float = 1.0
+    time_step_index: int | None = None
+    slice_visible: bool = False
+    slice_axis: str = "x"
+    slice_position: float = 0.5
+    slice_smoothing: bool = True
+    slice_widget_visible: bool = True
+    slice_context_visible: bool = True
+
+    def __post_init__(self) -> None:
+        if self.velocity_component not in {"magnitude", "x", "y", "z"}:
+            raise ValueError("unsupported CFD velocity component")
+        if (
+            not math.isfinite(self.color_range_minimum)
+            or not math.isfinite(self.color_range_maximum)
+            or self.color_range_minimum >= self.color_range_maximum
+        ):
+            raise ValueError("CFD color range minimum must be below its maximum")
+        if self.time_step_index is not None and (
+            isinstance(self.time_step_index, bool) or self.time_step_index < 0
+        ):
+            raise ValueError("CFD time-step index must be nonnegative")
+        if self.slice_axis not in {"x", "y", "z"}:
+            raise ValueError("CFD slice axis must be one of: x, y, z")
+        if (
+            not math.isfinite(self.slice_position)
+            or not 0.0 <= self.slice_position <= 1.0
+        ):
+            raise ValueError("CFD slice position must be between 0 and 1")
+
+
+@dataclass(frozen=True, slots=True)
+class CfdResultReference:
+    """Completed CFD job or directly opened XDMF and its display state."""
+
+    job_directory: Path | None
+    result_directory: Path | None
+    view: CfdResultViewState = field(default_factory=CfdResultViewState)
+    flow_path: Path | None = None
+
+    def __post_init__(self) -> None:
+        if self.flow_path is not None:
+            if self.job_directory is not None or self.result_directory is not None:
+                raise ValueError("direct XDMF results cannot also reference a CFD job")
+            object.__setattr__(
+                self,
+                "flow_path",
+                Path(self.flow_path).expanduser().resolve(),
+            )
+            return
+        if self.job_directory is None or self.result_directory is None:
+            raise ValueError("completed CFD results require job and result directories")
+        object.__setattr__(
+            self,
+            "job_directory",
+            Path(self.job_directory).expanduser().resolve(),
+        )
+        object.__setattr__(
+            self,
+            "result_directory",
+            Path(self.result_directory).expanduser().resolve(),
+        )
+
+    @property
+    def resource_path(self) -> Path:
+        """Return the external path used to restore this result."""
+
+        if self.flow_path is not None:
+            return self.flow_path
+        assert self.result_directory is not None
+        return self.result_directory
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,13 +139,36 @@ class ProjectData:
     source_path: Path | None
     opening_sources: tuple[BoundarySource, ...]
     cfd_setup: CfdSetup
+    volume_mesh: VolumeMeshReference | None = None
+    cfd_result: CfdResultReference | None = None
+
+
+def _stored_path(path: Path, project_path: Path) -> str:
+    """Prefer a portable path relative to the project directory."""
+
+    try:
+        return Path(os.path.relpath(path, project_path.parent)).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def _resolved_path(value: object, project_path: Path, name: str) -> Path:
+    if not isinstance(value, str) or not value:
+        raise ProjectFormatError(f"project {name} path is invalid")
+    path = Path(value).expanduser()
+    if not path.is_absolute():
+        path = project_path.parent / path
+    return path.resolve()
 
 
 def _manifest_for(
+    project_path: Path,
     surface: SurfaceModel,
     source_path: Path | None,
     opening_sources: tuple[BoundarySource, ...],
     cfd_setup: CfdSetup,
+    volume_mesh: VolumeMeshReference | None,
+    cfd_result: CfdResultReference | None,
 ) -> dict[str, object]:
     return {
         "format": _FORMAT_NAME,
@@ -66,6 +185,15 @@ def _manifest_for(
             for _, boundary in sorted(surface.boundaries.items())
         ],
         "opening_sources": [source.value for source in opening_sources],
+        "volume_mesh": (
+            {
+                "path": _stored_path(volume_mesh.path, project_path),
+                "target_size": volume_mesh.target_size,
+            }
+            if volume_mesh is not None
+            else None
+        ),
+        "cfd_result": _cfd_result_manifest(cfd_result, project_path),
         "cfd_setup": {
             "density": cfd_setup.density,
             "dynamic_viscosity": cfd_setup.dynamic_viscosity,
@@ -94,12 +222,60 @@ def _manifest_for(
     }
 
 
+def _cfd_result_manifest(
+    reference: CfdResultReference | None,
+    project_path: Path,
+) -> dict[str, object] | None:
+    if reference is None:
+        return None
+    record: dict[str, object] = {
+        "state": "complete",
+        "view": {
+            "velocity_component": reference.view.velocity_component,
+            "fixed_color_range": reference.view.fixed_color_range,
+            "color_range_minimum": reference.view.color_range_minimum,
+            "color_range_maximum": reference.view.color_range_maximum,
+            "time_step_index": reference.view.time_step_index,
+            "slice_visible": reference.view.slice_visible,
+            "slice_axis": reference.view.slice_axis,
+            "slice_position": reference.view.slice_position,
+            "slice_smoothing": reference.view.slice_smoothing,
+            "slice_widget_visible": reference.view.slice_widget_visible,
+            "slice_context_visible": reference.view.slice_context_visible,
+        },
+    }
+    if reference.flow_path is not None:
+        record.update(
+            {
+                "source": "xdmf",
+                "flow_path": _stored_path(reference.flow_path, project_path),
+            }
+        )
+        return record
+    assert reference.job_directory is not None
+    assert reference.result_directory is not None
+    record.update(
+        {
+            "source": "job",
+            "job_directory": _stored_path(reference.job_directory, project_path),
+            "result_directory": _stored_path(
+                reference.result_directory,
+                project_path,
+            ),
+        }
+    )
+    return record
+
+
 def save_project(
     path: str | Path,
     surface: SurfaceModel,
     source_path: Path | None,
     opening_sources: tuple[BoundarySource, ...],
     cfd_setup: CfdSetup | None = None,
+    *,
+    volume_mesh: VolumeMeshReference | None = None,
+    cfd_result: CfdResultReference | None = None,
 ) -> Path:
     """Atomically save the current edited surface and metadata as one archive."""
 
@@ -110,7 +286,15 @@ def save_project(
         )
     surface.validate()
     setup = (cfd_setup or CfdSetup()).for_boundary_ids(surface.boundaries)
-    manifest = _manifest_for(surface, source_path, opening_sources, setup)
+    manifest = _manifest_for(
+        destination,
+        surface,
+        source_path,
+        opening_sources,
+        setup,
+        volume_mesh,
+        cfd_result,
+    )
 
     descriptor, temporary_name = tempfile.mkstemp(
         prefix=f".{destination.name}.",
@@ -283,6 +467,87 @@ def _read_cfd_setup(manifest: dict[str, object]) -> CfdSetup:
         raise ProjectFormatError("project CFD settings are invalid") from error
 
 
+def _read_volume_mesh(
+    manifest: dict[str, object],
+    project_path: Path,
+) -> VolumeMeshReference | None:
+    record = manifest.get("volume_mesh")
+    if record is None or manifest.get("version") in {1, 2, 3}:
+        return None
+    if not isinstance(record, dict):
+        raise ProjectFormatError("project volume-mesh metadata is invalid")
+    target_size = record.get("target_size")
+    try:
+        return VolumeMeshReference(
+            path=_resolved_path(record.get("path"), project_path, "volume mesh"),
+            target_size=(float(target_size) if target_size is not None else None),
+        )
+    except (TypeError, ValueError) as error:
+        raise ProjectFormatError("project volume-mesh metadata is invalid") from error
+
+
+def _read_cfd_result(
+    manifest: dict[str, object],
+    project_path: Path,
+) -> CfdResultReference | None:
+    record = manifest.get("cfd_result")
+    if record is None or manifest.get("version") in {1, 2, 3}:
+        return None
+    if not isinstance(record, dict) or record.get("state") != "complete":
+        raise ProjectFormatError("project CFD-result metadata is invalid")
+    view = record.get("view")
+    if not isinstance(view, dict):
+        raise ProjectFormatError("project CFD-result view metadata is invalid")
+    try:
+        source = record.get("source", "job")
+        if source == "xdmf":
+            job_directory = None
+            result_directory = None
+            flow_path = _resolved_path(
+                record.get("flow_path"),
+                project_path,
+                "CFD XDMF result",
+            )
+        elif source == "job":
+            job_directory = _resolved_path(
+                record.get("job_directory"),
+                project_path,
+                "CFD job",
+            )
+            result_directory = _resolved_path(
+                record.get("result_directory"),
+                project_path,
+                "CFD result",
+            )
+            flow_path = None
+        else:
+            raise ValueError("unsupported CFD result source")
+        return CfdResultReference(
+            job_directory=job_directory,
+            result_directory=result_directory,
+            view=CfdResultViewState(
+                velocity_component=str(view.get("velocity_component", "magnitude")),
+                fixed_color_range=bool(view.get("fixed_color_range", False)),
+                color_range_minimum=float(view.get("color_range_minimum", 0.0)),
+                color_range_maximum=float(view.get("color_range_maximum", 1.0)),
+                time_step_index=(
+                    int(view["time_step_index"])
+                    if view.get("time_step_index") is not None
+                    else None
+                ),
+                slice_visible=bool(view.get("slice_visible", False)),
+                slice_axis=str(view.get("slice_axis", "x")),
+                slice_position=float(view.get("slice_position", 0.5)),
+                slice_smoothing=bool(view.get("slice_smoothing", True)),
+                slice_widget_visible=bool(view.get("slice_widget_visible", True)),
+                slice_context_visible=bool(view.get("slice_context_visible", True)),
+            ),
+            flow_path=flow_path,
+        )
+    except (TypeError, ValueError) as error:
+        raise ProjectFormatError("project CFD-result metadata is invalid") from error
+
+
 def load_project(path: str | Path) -> ProjectData:
     """Load and validate a project archive without mutating the active session."""
 
@@ -330,4 +595,6 @@ def load_project(path: str | Path) -> ProjectData:
         source_path=Path(source_value) if source_value is not None else None,
         opening_sources=_read_opening_sources(manifest),
         cfd_setup=_read_cfd_setup(manifest).for_boundary_ids(surface.boundaries),
+        volume_mesh=_read_volume_mesh(manifest, project_path),
+        cfd_result=_read_cfd_result(manifest, project_path),
     )

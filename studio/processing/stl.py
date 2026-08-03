@@ -59,7 +59,7 @@ def _read_poly_data(path: Path) -> vtkPolyData:
     return output
 
 
-def load_stl(path: str | Path, length_unit: str = "mm") -> SurfaceModel:
+def load_stl(path: str | Path, length_unit: str = "m") -> SurfaceModel:
     """Load an STL and create one editable geometric boundary tag."""
 
     source = Path(path).expanduser().resolve()

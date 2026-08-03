@@ -4,6 +4,8 @@ from .cfd_case import (
     CfdCaseOptions,
     CfdJobFiles,
     build_forward_case,
+    is_cfd_job_directory,
+    next_cfd_job_directory,
     write_cfd_job,
 )
 from .cfd_job import CfdCommand, CfdJob, CfdJobState
@@ -35,7 +37,9 @@ __all__ = [
     "CFD_RUNTIME_ENVIRONMENT_VARIABLE",
     "CFD_RUNTIME_SETTING_KEY",
     "build_forward_case",
+    "is_cfd_job_directory",
     "load_cfd_result",
+    "next_cfd_job_directory",
     "read_final_flow",
     "write_cfd_job",
 ]

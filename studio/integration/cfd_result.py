@@ -1,10 +1,11 @@
-"""Validate and read femx-forward result artifacts."""
+"""Validate and read femx-cfd forward result artifacts."""
 
 from __future__ import annotations
 
 import json
 from dataclasses import dataclass
 from pathlib import Path
+from xml.etree import ElementTree
 
 from vtk import vtkXdmfReader
 from vtkmodules.vtkCommonDataModel import vtkDataSet
@@ -18,7 +19,7 @@ RESULT_VERSION = 1
 
 @dataclass(frozen=True, slots=True)
 class CfdResultFiles:
-    """Validated files produced by one completed femx-forward run."""
+    """Validated files produced by one completed femx-cfd forward run."""
 
     directory: Path
     flow_path: Path
@@ -31,6 +32,11 @@ class CfdFlowSeries:
 
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path).expanduser().resolve()
+        if self.path.suffix.casefold() not in {".xdmf", ".xmf"}:
+            raise ValueError("CFD flow result must be an XDMF file")
+        if not self.path.is_file():
+            raise FileNotFoundError(f"CFD XDMF result does not exist: {self.path}")
+        _validate_xdmf_dependencies(self.path)
         self._reader = vtkXdmfReader()
         self._reader.SetFileName(str(self.path))
         self._reader.UpdateInformation()
@@ -57,9 +63,38 @@ class CfdFlowSeries:
         output = self._reader.GetOutputDataObject(0)
         if not isinstance(output, vtkDataSet) or output.GetNumberOfPoints() == 0:
             raise ValueError(f"CFD flow contains no mesh points: {self.path}")
+        velocity = output.GetPointData().GetArray("velocity")
+        if velocity is None or velocity.GetNumberOfComponents() < 3:
+            raise ValueError("CFD flow is missing the nodal velocity field")
         detached = output.NewInstance()
         detached.DeepCopy(output)
         return detached
+
+
+def _validate_xdmf_dependencies(path: Path) -> None:
+    """Report malformed XDMF and missing external HDF5 files clearly."""
+
+    try:
+        root = ElementTree.parse(path).getroot()
+    except (OSError, ElementTree.ParseError) as error:
+        raise ValueError(f"invalid CFD XDMF file: {path}") from error
+
+    for element in root.iter():
+        attributes = {key.casefold(): value for key, value in element.attrib.items()}
+        if attributes.get("format", "").casefold() != "hdf":
+            continue
+        reference = (element.text or "").strip()
+        file_name, separator, _dataset = reference.rpartition(":/")
+        if not separator or not file_name:
+            raise ValueError(f"invalid HDF5 reference in CFD XDMF: {reference!r}")
+        data_path = Path(file_name).expanduser()
+        if not data_path.is_absolute():
+            data_path = path.parent / data_path
+        data_path = data_path.resolve()
+        if not data_path.is_file():
+            raise FileNotFoundError(
+                f"CFD XDMF references a missing HDF5 file: {data_path}"
+            )
 
 
 def _json_object(path: Path) -> dict[str, object]:

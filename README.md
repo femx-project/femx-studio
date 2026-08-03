@@ -7,14 +7,16 @@ execution with femx-cfd.
 
 femx-studio keeps the Qt/VTK application process separate from the PETSc solver
 process. The standard Conda environment includes femx-cfd, which Studio starts
-as `femx-forward` through Qt's process API. They exchange portable `case.yaml`,
+as `femx-cfd run` through Qt's process API. They exchange portable `case.yaml`,
 Gmsh, JSON, XDMF, and HDF5 files.
 
-The standard environment puts `femx-forward` on `PATH`, so no separate CFD
+The standard environment puts `femx-cfd` on `PATH`, so no separate CFD
 environment is needed. Studio can also use a bundled `cfd-runtime` or an
 executable selected once from `Settings > CFD Runtime…`. Then:
 
-1. Load the surface and select the correct coordinate unit.
+1. Load the surface and confirm the coordinate unit, which defaults to meters.
+   If it was selected incorrectly, change it in the Import properties; Studio
+   keeps the edited geometry, boundary tags, volume mesh, and CFD setup.
 2. Detect and cap the required openings. Studio assigns stable internal IDs and
    editable tags such as `boundary_1`, `boundary_2`, and `boundary_3`.
 3. Rename those tags in the `Boundaries` workspace when descriptive names are
@@ -30,13 +32,33 @@ importer accepts first-order tetrahedra with exactly one physical volume and
 requires every exterior CFD boundary to be a named Physical Surface. Those
 Physical Surface names become the boundary tags shown by Studio. Renaming an
 imported tag makes the imported mesh stale, so generate a replacement mesh
-after such an edit. As with STL and PLY, select the coordinate length unit while
-importing because MSH does not provide a reliable unit declaration.
+after such an edit. As with STL and PLY, confirm the coordinate length unit
+because MSH does not provide a reliable unit declaration. Changing only this
+unit reinterprets the unchanged coordinates and invalidates any displayed CFD
+result, without reloading the model or resetting its CFD setup.
 
 Boundary tags describe geometry and do not imply CFD behavior. The project file
 is the editable source of truth for tag names and CFD assignments. On each run,
 Studio generates `case.yaml` as a self-contained snapshot for femx-cfd and
 keeps it with the mesh and results so that the completed run can be reproduced.
+
+The project also records the current volume mesh, its target-size option, and a
+completed CFD job/result using paths relative to the `.femxstudio` file. Reopen
+the project to restore the mesh, result time series, velocity component, color
+range, selected time step, and slice controls. Keep the project, `mesh`, and
+`cfd` directories together when moving a case to another computer. If an
+external file is missing, Studio still opens the edited surface and CFD setup,
+marks the missing item in the project tree, and reports its expected path.
+Generating a mesh, completing CFD, or changing a restored result view marks the
+project as modified; save the project again to retain that association or view.
+
+`File > Open Simulation Result…` can also open a femx-cfd `.xdmf`/`.xmf`
+trajectory directly, without `status.json` or `result.json`. Studio expects nodal
+`velocity` data and treats the flow coordinates as meters. Keep every HDF5 file
+referenced by the XDMF beside it (or at its recorded relative path). When a
+surface/project is already open, saving the project records the direct XDMF
+path and the current result-view controls; it does not infer CFD boundary or
+solver settings from the result file.
 
 The `Forward CFD` project object separates the workflow into focused property
 pages: `Physics`, `Boundary Conditions`, `Solver`, `Run`, and `Results`.
@@ -65,7 +87,8 @@ default; normal cases can leave their defaults unchanged.
 
 ## Development setup
 
-Create and activate a dedicated Conda environment:
+Create and activate the tested Conda environment. It installs femx v0.9.0 and
+femx-cfd v0.5.4 from their released tags:
 
 ```bash
 conda env create --file environment.yml
@@ -91,7 +114,7 @@ pytest
 ```
 
 The optional cross-project test runs a Studio-generated 3D mesh through the
-`femx-forward` command in the same Conda environment:
+`femx-cfd run` command in the same Conda environment:
 
 ```bash
 FEMX_CFD_RUNTIME="$CONDA_PREFIX" pytest \

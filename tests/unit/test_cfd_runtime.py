@@ -25,8 +25,8 @@ def _settings(tmp_path: Path) -> QSettings:
 
 
 def test_runtime_locator_prefers_explicit_environment_override(tmp_path: Path) -> None:
-    configured = _executable(tmp_path / "configured" / "bin" / "femx-forward")
-    overridden = _executable(tmp_path / "override" / "bin" / "femx-forward")
+    configured = _executable(tmp_path / "configured" / "bin" / "femx-cfd")
+    overridden = _executable(tmp_path / "override" / "bin" / "femx-cfd")
     settings = _settings(tmp_path)
     locator = CfdRuntimeLocator(
         settings,
@@ -37,54 +37,56 @@ def test_runtime_locator_prefers_explicit_environment_override(tmp_path: Path) -
 
     runtime = locator.resolve()
 
-    assert runtime.forward_executable == overridden.resolve()
+    assert runtime.cfd_executable == overridden.resolve()
     assert runtime.source == CFD_RUNTIME_ENVIRONMENT_VARIABLE
 
 
 def test_runtime_locator_saves_a_machine_wide_executable_override(
     tmp_path: Path,
 ) -> None:
-    forward = _executable(tmp_path / "custom" / "bin" / "femx-forward")
+    executable = _executable(tmp_path / "custom" / "bin" / "femx-cfd")
     settings = _settings(tmp_path)
     locator = CfdRuntimeLocator(settings, tmp_path / "application", {})
 
-    locator.set_configured_executable(forward)
+    locator.set_configured_executable(executable)
 
     restored = CfdRuntimeLocator(settings, tmp_path / "application", {})
     runtime = restored.resolve()
-    assert restored.configured_executable == str(forward.resolve())
-    assert runtime.forward_executable == forward.resolve()
+    assert restored.configured_executable == str(executable.resolve())
+    assert runtime.cfd_executable == executable.resolve()
     assert runtime.source == "application settings"
 
 
-def test_runtime_locator_finds_bundled_forward_and_mpi(tmp_path: Path) -> None:
+def test_runtime_locator_finds_bundled_cfd_and_mpi(tmp_path: Path) -> None:
     application = tmp_path / "application"
     runtime_bin = application / "cfd-runtime" / "bin"
-    forward = _executable(runtime_bin / "femx-forward")
+    executable = _executable(runtime_bin / "femx-cfd")
     mpi = _executable(runtime_bin / "mpiexec")
     locator = CfdRuntimeLocator(_settings(tmp_path), application, {})
 
     runtime = locator.resolve()
 
-    assert runtime.forward_executable == forward.resolve()
+    assert runtime.cfd_executable == executable.resolve()
     assert runtime.mpi_executable == mpi.resolve()
-    assert runtime.command().program == str(forward.resolve())
+    assert runtime.command().program == str(executable.resolve())
+    assert runtime.command().prefix_arguments == ("run",)
     parallel = runtime.command(4)
     assert parallel.program == str(mpi.resolve())
     assert parallel.prefix_arguments == (
         "-n",
         "4",
-        str(forward.resolve()),
+        str(executable.resolve()),
+        "run",
     )
 
 
 def test_runtime_locator_uses_path_after_bundled_runtime(
     tmp_path: Path, monkeypatch
 ) -> None:
-    forward = _executable(tmp_path / "path" / "femx-forward")
+    executable = _executable(tmp_path / "path" / "femx-cfd")
     monkeypatch.setattr(
         "studio.integration.cfd_runtime.shutil.which",
-        lambda name: str(forward) if name == "femx-forward" else None,
+        lambda name: str(executable) if name == "femx-cfd" else None,
     )
     locator = CfdRuntimeLocator(
         _settings(tmp_path),
@@ -94,7 +96,7 @@ def test_runtime_locator_uses_path_after_bundled_runtime(
 
     runtime = locator.resolve()
 
-    assert runtime.forward_executable == forward.resolve()
+    assert runtime.cfd_executable == executable.resolve()
     assert runtime.source == "PATH"
 
 
@@ -105,7 +107,7 @@ def test_runtime_locator_finds_femx_cfd_in_a_neighboring_conda_environment(
     environment_root = tmp_path / "conda" / "envs"
     active = environment_root / "femx-studio"
     active.mkdir(parents=True)
-    forward = _executable(environment_root / "femx-cfd-test" / "bin" / "femx-forward")
+    executable = _executable(environment_root / "femx-cfd-test" / "bin" / "femx-cfd")
     monkeypatch.setattr(
         "studio.integration.cfd_runtime.shutil.which",
         lambda _name: None,
@@ -118,11 +120,11 @@ def test_runtime_locator_finds_femx_cfd_in_a_neighboring_conda_environment(
 
     runtime = locator.resolve()
 
-    assert runtime.forward_executable == forward.resolve()
+    assert runtime.cfd_executable == executable.resolve()
     assert runtime.source == "Conda environment 'femx-cfd-test'"
 
 
-def test_runtime_locator_explains_missing_forward_and_mpi(
+def test_runtime_locator_explains_missing_cfd_and_mpi(
     tmp_path: Path, monkeypatch
 ) -> None:
     monkeypatch.setattr(
@@ -138,7 +140,7 @@ def test_runtime_locator_explains_missing_forward_and_mpi(
     with pytest.raises(CfdRuntimeError, match="Settings > CFD Runtime"):
         locator.resolve()
 
-    forward = _executable(tmp_path / "serial" / "femx-forward")
-    runtime = locator.runtime_from(forward)
+    executable = _executable(tmp_path / "serial" / "femx-cfd")
+    runtime = locator.runtime_from(executable)
     with pytest.raises(CfdRuntimeError, match="requires mpiexec"):
         runtime.command(2)

@@ -4,7 +4,12 @@ from pathlib import Path
 
 import pytest
 
-from studio.integration import build_forward_case, write_cfd_job
+from studio.integration import (
+    build_forward_case,
+    is_cfd_job_directory,
+    next_cfd_job_directory,
+    write_cfd_job,
+)
 from studio.meshing import GmshMeshSummary
 from studio.model import (
     CfdBoundaryCondition,
@@ -66,14 +71,34 @@ def test_builds_forward_case_from_tag_assignments(tmp_path: Path) -> None:
 
     case = build_forward_case(surface, _mesh(tmp_path, surface), _setup())
 
+    assert case["format"] == "femx-cfd-forward"
+    assert case["version"] == 3
+    assert case["output"] == {"directory": "result", "every": 1}
     assert case["mesh"] == {"path": "mesh.msh", "length_unit": "mm"}
-    assert case["inlet"]["boundary"] == "main_inlet"
-    assert case["inlet"]["profile"] == {"kind": "poisson", "peak": 0.2}
     assert case["boundary_conditions"] == [
-        {"boundary": "vessel_surface", "kind": "no_slip"},
-        {"boundary": "distal_outlet", "kind": "pressure", "value": 0.0},
+        {
+            "boundary": "vessel_surface",
+            "kind": "velocity",
+            "source": "analytic",
+            "value": [0.0, 0.0, 0.0],
+        },
+        {
+            "boundary": "main_inlet",
+            "kind": "velocity",
+            "source": "analytic",
+            "normal": "auto",
+            "profile": {"kind": "poisson", "peak": 0.2},
+            "waveform": {"kind": "uniform", "value": 1.0},
+        },
+        {
+            "boundary": "distal_outlet",
+            "kind": "pressure",
+            "source": "analytic",
+            "value": 0.0,
+        },
     ]
     assert case["solver"] == {
+        "platform": "cpu",
         "backend": "petsc",
         "petsc_options": (
             "-ksp_type fgmres -pc_type bjacobi -sub_pc_type ilu "
@@ -98,7 +123,8 @@ def test_builds_resolve_gpu_case_with_named_options(tmp_path: Path) -> None:
     case = build_forward_case(surface, _mesh(tmp_path, surface), setup)
 
     assert case["solver"] == {
-        "backend": "resolve-cuda",
+        "platform": "cuda",
+        "backend": "resolve",
         "options": {
             "solve": "fgmres",
             "max_its": 2500,
@@ -172,10 +198,56 @@ def test_writes_portable_job_without_overwriting(tmp_path: Path) -> None:
     assert job.mesh_path.read_text() == "mesh data\n"
     case = json.loads(job.case_path.read_text())
     assert case["mesh"]["path"] == "mesh.msh"
-    assert case["inlet"]["profile"] == {"kind": "uniform", "value": 0.2}
+    inlet = next(
+        condition for condition in case["boundary_conditions"] if "profile" in condition
+    )
+    assert inlet["profile"] == {"kind": "uniform", "value": 0.2}
 
     with pytest.raises(FileExistsError, match="not empty"):
         write_cfd_job(job.directory, surface, mesh, _setup())
+
+    assert is_cfd_job_directory(job.directory)
+    old_result = job.result_path / "old.txt"
+    old_result.parent.mkdir()
+    old_result.write_text("old result\n", encoding="utf-8")
+
+    replacement = write_cfd_job(
+        job.directory,
+        surface,
+        mesh,
+        _setup(),
+        replace_existing=True,
+    )
+
+    assert replacement.directory == job.directory
+    assert not old_result.exists()
+    assert is_cfd_job_directory(replacement.directory)
+
+
+def test_numbers_new_job_directories_and_refuses_unknown_replacement(
+    tmp_path: Path,
+) -> None:
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "notes.txt").write_text("user data\n", encoding="utf-8")
+    run_2 = tmp_path / "run-2"
+    run_2.mkdir()
+    (run_2 / "notes.txt").write_text("another run\n", encoding="utf-8")
+
+    assert next_cfd_job_directory(run) == tmp_path / "run-3"
+    assert not is_cfd_job_directory(run)
+
+    surface = capped_cylinder_surface()
+    with pytest.raises(FileExistsError, match="not a recognized"):
+        write_cfd_job(
+            run,
+            surface,
+            _mesh(tmp_path, surface),
+            _setup(),
+            replace_existing=True,
+        )
+
+    assert (run / "notes.txt").read_text(encoding="utf-8") == "user data\n"
 
 
 def test_options_require_integral_time_steps() -> None:

@@ -19,7 +19,7 @@ CFD_RUNTIME_SETTING_KEY = "cfd/runtimeExecutable"
 
 
 class CfdRuntimeError(RuntimeError):
-    """Explain why femx-forward cannot be launched."""
+    """Explain why femx-cfd cannot be launched."""
 
 
 def _validate_process_count(mpi_processes: int) -> None:
@@ -35,7 +35,7 @@ def _validate_process_count(mpi_processes: int) -> None:
 class CfdRuntime:
     """Resolved forward solver and optional MPI launcher."""
 
-    forward_executable: Path
+    cfd_executable: Path
     mpi_executable: Path | None
     source: str
 
@@ -44,7 +44,10 @@ class CfdRuntime:
 
         _validate_process_count(mpi_processes)
         if mpi_processes == 1:
-            return CfdCommand(program=str(self.forward_executable))
+            return CfdCommand(
+                program=str(self.cfd_executable),
+                prefix_arguments=("run",),
+            )
         if self.mpi_executable is None:
             raise CfdRuntimeError(
                 "Parallel CFD requires mpiexec in the selected CFD runtime"
@@ -54,7 +57,8 @@ class CfdRuntime:
             prefix_arguments=(
                 "-n",
                 str(mpi_processes),
-                str(self.forward_executable),
+                str(self.cfd_executable),
+                "run",
             ),
         )
 
@@ -85,7 +89,7 @@ class CfdRuntimeLocator:
             runtime = self.runtime_from(value, "application settings")
             self.settings.setValue(
                 CFD_RUNTIME_SETTING_KEY,
-                str(runtime.forward_executable),
+                str(runtime.cfd_executable),
             )
         else:
             self.settings.remove(CFD_RUNTIME_SETTING_KEY)
@@ -126,7 +130,7 @@ class CfdRuntimeLocator:
         if runtime is not None:
             return runtime
 
-        discovered = shutil.which("femx-forward")
+        discovered = shutil.which("femx-cfd")
         if discovered:
             return self.runtime_from(discovered, "PATH")
 
@@ -136,7 +140,7 @@ class CfdRuntimeLocator:
 
         raise CfdRuntimeError(
             "CFD solver was not found automatically. Install or bundle "
-            "femx-forward, or select its executable in Settings > CFD Runtime."
+            "femx-cfd, or select its executable in Settings > CFD Runtime."
         )
 
     def _resolve_conda_runtime(self) -> CfdRuntime | None:
@@ -170,32 +174,32 @@ class CfdRuntimeLocator:
     def runtime_from(
         self, candidate: str | Path, source: str = "custom runtime"
     ) -> CfdRuntime:
-        """Validate a runtime directory or femx-forward executable."""
+        """Validate a runtime directory or femx-cfd executable."""
 
         path = Path(candidate).expanduser()
         if path.is_dir():
-            forward = self._forward_in_directory(path)
-            if forward is None:
-                raise CfdRuntimeError(
-                    f"femx-forward was not found in CFD runtime: {path}"
-                )
+            executable = self._cfd_in_directory(path)
+            if executable is None:
+                raise CfdRuntimeError(f"femx-cfd was not found in CFD runtime: {path}")
         else:
-            forward = path
+            executable = path
 
         try:
-            forward = forward.resolve(strict=True)
+            executable = executable.resolve(strict=True)
         except OSError as error:
             raise CfdRuntimeError(
-                f"CFD solver executable does not exist: {forward}"
+                f"CFD solver executable does not exist: {executable}"
             ) from error
-        if not forward.is_file():
-            raise CfdRuntimeError(f"CFD solver executable is not a file: {forward}")
-        if not sys.platform.startswith("win") and not os.access(forward, os.X_OK):
-            raise CfdRuntimeError(f"CFD solver executable is not executable: {forward}")
+        if not executable.is_file():
+            raise CfdRuntimeError(f"CFD solver executable is not a file: {executable}")
+        if not sys.platform.startswith("win") and not os.access(executable, os.X_OK):
+            raise CfdRuntimeError(
+                f"CFD solver executable is not executable: {executable}"
+            )
 
         return CfdRuntime(
-            forward_executable=forward,
-            mpi_executable=self._find_mpi_executable(forward),
+            cfd_executable=executable,
+            mpi_executable=self._find_mpi_executable(executable),
             source=source,
         )
 
@@ -206,12 +210,12 @@ class CfdRuntimeLocator:
             return None
 
     @staticmethod
-    def _forward_in_directory(directory: Path) -> Path | None:
+    def _cfd_in_directory(directory: Path) -> Path | None:
         names = (
-            directory / "bin" / "femx-forward",
-            directory / "Scripts" / "femx-forward.exe",
-            directory / "femx-forward.exe",
-            directory / "femx-forward",
+            directory / "bin" / "femx-cfd",
+            directory / "Scripts" / "femx-cfd.exe",
+            directory / "femx-cfd.exe",
+            directory / "femx-cfd",
         )
         return next((path for path in names if path.is_file()), None)
 

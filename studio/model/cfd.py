@@ -21,7 +21,7 @@ _LENGTH_SCALES = {
 
 
 class CfdBoundaryConditionKind(StrEnum):
-    """Boundary conditions currently supported by femx-forward."""
+    """Boundary conditions currently supported by femx-cfd forward cases."""
 
     UNASSIGNED = "unassigned"
     VELOCITY_INLET = "velocity_inlet"
@@ -155,8 +155,8 @@ class CfdSetup:
         for name, value in positive.items():
             if not math.isfinite(value) or value <= 0.0:
                 raise ValueError(f"{name} must be positive and finite")
-        if not self.solver_backend:
-            raise ValueError("solver_backend must not be empty")
+        if self.solver_backend not in ("petsc", "resolve-cuda"):
+            raise ValueError("solver_backend must be 'petsc' or 'resolve-cuda'")
         if (
             isinstance(self.mpi_processes, bool)
             or not isinstance(self.mpi_processes, int)

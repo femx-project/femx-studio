@@ -23,6 +23,7 @@ class ImportPanel(QWidget):
 
     browse_requested = Signal()
     import_requested = Signal(str, str)
+    length_unit_changed = Signal(str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -51,11 +52,13 @@ class ImportPanel(QWidget):
         self.unit_combo = QComboBox()
         self.unit_combo.setObjectName("lengthUnitCombo")
         self.unit_combo.addItems(("mm", "cm", "m"))
+        self.unit_combo.setCurrentText("m")
         self.unit_combo.setToolTip(
             "STL, PLY, and Gmsh MSH coordinates have no reliable built-in "
             "length unit. "
             "Choose how their stored coordinate values should be interpreted."
         )
+        self.unit_combo.currentTextChanged.connect(self.length_unit_changed.emit)
 
         self.import_button = QPushButton("Load")
         self.import_button.setObjectName("importButton")
@@ -110,6 +113,7 @@ class ImportPanel(QWidget):
 
     def set_summary(self, summary: SurfaceSummary) -> None:
         unit = summary.length_unit
+        self.unit_combo.setCurrentText(unit)
         dimensions = " × ".join(f"{value:.6g}" for value in summary.dimensions)
         self.points_value.setText(f"{summary.num_points:,}")
         self.triangles_value.setText(f"{summary.num_triangles:,}")

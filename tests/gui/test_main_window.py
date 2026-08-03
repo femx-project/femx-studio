@@ -1,11 +1,13 @@
 """Main-window wiring and labeled-surface display tests."""
 
+import json
 from pathlib import Path
 
 import numpy as np
 import pytest
 from PySide6.QtCore import QPoint, QSize, Qt
 from PySide6.QtGui import QCursor, QGuiApplication, QKeySequence, QPalette
+from PySide6.QtTest import QSignalSpy
 from PySide6.QtWidgets import (
     QFileDialog,
     QFileIconProvider,
@@ -18,12 +20,18 @@ from vtk import vtkCutter, vtkPLYWriter, vtkSTLWriter
 from vtkmodules.vtkCommonCore import reference
 from vtk.util.numpy_support import vtk_to_numpy
 
-from studio.gui import MainWindow, VtkSurfaceView
+from studio.gui import MainWindow, StudioSession, VtkSurfaceView
 from studio.gui.main_window import _configure_file_dialog
 from studio.gui.panels import BoundaryPanel
 from studio.gui.theme import StudioTheme, apply_theme, viewer_colors_for
 from studio.meshing import MeshOptions, generate_mesh
-from studio.model import BoundarySource, CfdBoundaryConditionKind
+from studio.model import (
+    BoundarySource,
+    CfdBoundaryCondition,
+    CfdBoundaryConditionKind,
+    CfdSetup,
+)
+from studio.project import CfdResultViewState
 from tests.helpers import capped_cylinder_surface, open_cylinder_surface
 
 
@@ -33,6 +41,74 @@ def _write_stl(path: Path) -> None:
     writer.SetInputData(capped_cylinder_surface(resolution=12).poly_data)
     writer.SetFileTypeToASCII()
     assert writer.Write() == 1
+
+
+def _write_valid_cfd_result(result_directory: Path) -> None:
+    result_directory.mkdir(parents=True)
+    grids = []
+    for index, (time, speed) in enumerate(((0.0, 1.0), (0.25, 2.0))):
+        velocity = " ".join(f"{speed} 0 0" for _ in range(4))
+        grids.append(
+            f"""
+            <Grid Name="Step{index}" GridType="Uniform">
+              <Time Value="{time}"/>
+              <Topology TopologyType="Tetrahedron" NumberOfElements="1">
+                <DataItem Dimensions="1 4" NumberType="Int" Format="XML">
+                  0 1 2 3
+                </DataItem>
+              </Topology>
+              <Geometry GeometryType="XYZ">
+                <DataItem Dimensions="4 3" NumberType="Float" Format="XML">
+                  0 0 0  1 0 0  0 1 0  0 0 1
+                </DataItem>
+              </Geometry>
+              <Attribute Name="velocity" AttributeType="Vector" Center="Node">
+                <DataItem Dimensions="4 3" NumberType="Float" Format="XML">
+                  {velocity}
+                </DataItem>
+              </Attribute>
+            </Grid>
+            """
+        )
+    (result_directory / "flow.xdmf").write_text(
+        """
+        <?xml version="1.0"?>
+        <Xdmf Version="2.0">
+          <Domain>
+            <Grid Name="time_series" GridType="Collection" CollectionType="Temporal">
+        """.lstrip()
+        + "".join(grids)
+        + """
+            </Grid>
+          </Domain>
+        </Xdmf>
+        """,
+        encoding="utf-8",
+    )
+    (result_directory / "flow.h5").write_text("unused", encoding="utf-8")
+    (result_directory / "case.yaml").write_text("case", encoding="utf-8")
+    (result_directory / "status.json").write_text(
+        json.dumps(
+            {
+                "format": "femx-cfd-forward-status",
+                "version": 1,
+                "state": "complete",
+            }
+        ),
+        encoding="utf-8",
+    )
+    (result_directory / "result.json").write_text(
+        json.dumps(
+            {
+                "format": "femx-cfd-forward-result",
+                "version": 1,
+                "flow": "flow.xdmf",
+                "data": "flow.h5",
+                "case": "case.yaml",
+            }
+        ),
+        encoding="utf-8",
+    )
 
 
 def test_main_window_loads_stl_and_updates_workflow_panels(
@@ -45,6 +121,7 @@ def test_main_window_loads_stl_and_updates_workflow_panels(
 
     assert window.import_panel.testAttribute(Qt.WidgetAttribute.WA_StyledBackground)
     assert window.import_panel.coordinate_unit_label.text() == "Coordinates"
+    assert window.import_panel.unit_combo.currentText() == "m"
     assert "no reliable built-in length unit" in (
         window.import_panel.unit_combo.toolTip()
     )
@@ -119,7 +196,13 @@ def test_main_window_loads_ply(qtbot, tmp_path: Path) -> None:
     window = MainWindow()
     qtbot.addWidget(window)
 
-    assert window.open_action.text() == "Open Surface or Mesh…"
+    assert window.open_action.text() == "Open Mesh…"
+    assert window.open_cfd_result_action.text() == "Open Simulation Result…"
+    assert [
+        action.text()
+        for action in window.file_menu.actions()
+        if not action.isSeparator()
+    ][:3] == ["Open Mesh…", "Open Simulation Result…", "Open Project…"]
     assert (
         window.import_panel.path_edit.placeholderText()
         == "Select an STL, PLY, or Gmsh MSH file"
@@ -162,6 +245,64 @@ def test_main_window_loads_gmsh_tags_and_volume_mesh(qtbot, tmp_path: Path) -> N
     assert window.cfd_panel.run_button.isEnabled()
 
 
+def test_main_window_changes_unit_without_reloading_or_resetting_cfd(
+    qtbot,
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "vessel.msh"
+    generate_mesh(
+        capped_cylinder_surface(resolution=12),
+        path,
+        MeshOptions(target_size=0.4),
+    )
+    window = MainWindow()
+    qtbot.addWidget(window)
+    assert window.load_surface(str(path), "mm")
+    original = window.session.surface
+    mesh = window.cfd_panel.mesh_summary
+    mesh_item = window.volume_mesh_output_item
+    setup = CfdSetup(
+        density=1030.0,
+        dynamic_viscosity=0.004,
+        time_step=0.002,
+        end_time=0.2,
+        mpi_processes=2,
+        boundary_conditions=(
+            CfdBoundaryCondition(1, CfdBoundaryConditionKind.PRESSURE),
+            CfdBoundaryCondition(
+                2,
+                CfdBoundaryConditionKind.VELOCITY_INLET,
+                value=0.25,
+            ),
+            CfdBoundaryCondition(3, CfdBoundaryConditionKind.PRESSURE),
+        ),
+    )
+    window.cfd_panel.set_setup(setup)
+    window.session.set_cfd_setup(setup)
+    panel_setup = window.cfd_panel.setup
+    source_spy = QSignalSpy(window.session.source_changed)
+
+    window.import_panel.unit_combo.setCurrentText("m")
+
+    assert window.session.surface is not original
+    assert window.session.surface.poly_data is original.poly_data
+    assert window.session.surface.length_unit == "m"
+    assert window.session.cfd_setup == setup
+    assert window.cfd_panel.setup == panel_setup
+    assert window.cfd_panel.mesh_summary is mesh
+    assert window.volume_mesh_output_item is mesh_item
+    assert window.meshing_panel.target_size_spin.suffix() == " m"
+    assert window.cfd_panel.hydraulic_diameter_value.text().endswith(" m")
+    assert source_spy.count() == 0
+
+    window.import_panel.import_button.click()
+
+    assert window.session.surface.length_unit == "m"
+    assert window.session.cfd_setup == setup
+    assert window.cfd_panel.mesh_summary is mesh
+    assert source_spy.count() == 0
+
+
 def test_main_window_saves_and_reopens_an_edited_project(qtbot, tmp_path: Path) -> None:
     source_path = tmp_path / "vessel.stl"
     project_path = tmp_path / "case.femxstudio"
@@ -194,6 +335,169 @@ def test_main_window_saves_and_reopens_an_edited_project(qtbot, tmp_path: Path) 
     assert restored_window.session.surface.boundaries[1].name == "vessel_wall"
     assert restored_window.save_project_action.isEnabled()
     assert not restored_window.session.is_dirty
+
+
+def test_main_window_reopens_saved_mesh_cfd_result_and_view_state(
+    qtbot,
+    tmp_path: Path,
+) -> None:
+    source_path = tmp_path / "vessel.stl"
+    mesh_path = tmp_path / "mesh" / "volume.msh"
+    project_path = tmp_path / "vessel.femxstudio"
+    job_directory = tmp_path / "cfd" / "run-001"
+    result_directory = job_directory / "result"
+    mesh_path.parent.mkdir()
+    _write_stl(source_path)
+    _write_valid_cfd_result(result_directory)
+    session = StudioSession()
+    session.load_surface(source_path)
+    generated = session.generate_volume_mesh(mesh_path, 0.4)
+    view = CfdResultViewState(
+        velocity_component="x",
+        fixed_color_range=True,
+        color_range_minimum=-0.2,
+        color_range_maximum=2.5,
+        time_step_index=0,
+        slice_visible=True,
+        slice_axis="z",
+        slice_position=0.25,
+        slice_smoothing=False,
+        slice_widget_visible=False,
+        slice_context_visible=False,
+    )
+    session.set_cfd_result(job_directory, result_directory, view)
+    session.save_project(project_path)
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    assert window.open_project(project_path)
+
+    assert window.cfd_panel.mesh_summary is not None
+    assert window.cfd_panel.mesh_summary.output_path == generated.output_path
+    assert window.volume_mesh_output_item is not None
+    assert window.volume_mesh_output_item.text(0) == "volume.msh"
+    assert window.meshing_panel.output_path == str(generated.output_path)
+    assert window.meshing_panel.target_size == pytest.approx(0.4)
+    assert window.cfd_flow_series is not None
+    assert window.cfd_flow_series.times == (0.0, 0.25)
+    assert window.cfd_result_item is not None
+    assert window.cfd_result_item.text(0) == "flow.xdmf"
+    assert window.cfd_panel._result_available
+    assert window.cfd_panel.velocity_component == "x"
+    assert window.cfd_panel.fixed_color_range_checkbox.isChecked()
+    assert window.cfd_panel.color_range_minimum_spin.value() == pytest.approx(-0.2)
+    assert window.cfd_panel.color_range_maximum_spin.value() == pytest.approx(2.5)
+    assert window.cfd_panel.current_time_step == 0
+    assert window.cfd_panel.slice_checkbox.isChecked()
+    assert window.cfd_panel.slice_axis == "z"
+    assert window.cfd_panel.slice_position == pytest.approx(0.25, abs=0.01)
+    assert not window.cfd_panel.slice_smooth_checkbox.isChecked()
+    assert not window.cfd_panel.slice_widget_checkbox.isChecked()
+    assert not window.cfd_panel.slice_context_checkbox.isChecked()
+    assert window.vtk_view.flow_component == "x"
+    assert window.vtk_view.flow_range_fixed
+    assert window.vtk_view.flow_slice_enabled
+    assert not window.session.is_dirty
+
+
+def test_main_window_opens_and_reopens_a_direct_xdmf_result(
+    qtbot,
+    tmp_path: Path,
+) -> None:
+    source_path = tmp_path / "vessel.stl"
+    result_directory = tmp_path / "results"
+    project_path = tmp_path / "direct-result.femxstudio"
+    _write_stl(source_path)
+    _write_valid_cfd_result(result_directory)
+    flow_path = result_directory / "flow.xdmf"
+    window = MainWindow()
+    qtbot.addWidget(window)
+    assert window.load_surface(str(source_path))
+
+    assert window.open_cfd_flow_result(flow_path)
+
+    assert window.cfd_flow_series is not None
+    assert window.cfd_flow_series.times == (0.0, 0.25)
+    assert window.cfd_result_item is not None
+    assert window.cfd_result_item.text(0) == "flow.xdmf"
+    assert window.session.cfd_result is not None
+    assert window.session.cfd_result.flow_path == flow_path.resolve()
+    assert window.session.cfd_result.job_directory is None
+    assert window.session.cfd_result.result_directory is None
+    window.cfd_panel.velocity_component_combo.setCurrentIndex(
+        window.cfd_panel.velocity_component_combo.findData("y")
+    )
+    window.cfd_panel.result_time_slider.setValue(0)
+    window.cfd_panel.slice_checkbox.setChecked(True)
+    window.cfd_panel.slice_axis_combo.setCurrentText("Z")
+    window.cfd_panel.slice_position_slider.setValue(60)
+    assert window.save_project(project_path)
+
+    restored = MainWindow()
+    qtbot.addWidget(restored)
+    assert restored.open_project(project_path)
+
+    assert restored.cfd_flow_series is not None
+    assert restored.cfd_flow_series.path == flow_path.resolve()
+    assert restored.cfd_flow_series.times == (0.0, 0.25)
+    assert restored.cfd_panel.velocity_component == "y"
+    assert restored.cfd_panel.current_time_step == 0
+    assert restored.cfd_panel.slice_checkbox.isChecked()
+    assert restored.cfd_panel.slice_axis == "z"
+    assert restored.cfd_panel.slice_position == pytest.approx(0.6)
+    assert restored.session.cfd_result is not None
+    assert restored.session.cfd_result.flow_path == flow_path.resolve()
+    assert not restored.session.is_dirty
+
+
+def test_main_window_opens_a_direct_xdmf_without_a_surface(
+    qtbot,
+    tmp_path: Path,
+) -> None:
+    result_directory = tmp_path / "results"
+    _write_valid_cfd_result(result_directory)
+    flow_path = result_directory / "flow.xdmf"
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    assert window.open_cfd_flow_result(flow_path)
+
+    assert window.session.surface is None
+    assert window.session.cfd_result is None
+    assert window.cfd_flow_series is not None
+    assert window.cfd_flow_series.path == flow_path.resolve()
+    assert window.cfd_flow_series.times == (0.0, 0.25)
+    assert window.cfd_result_item is not None
+    assert window.cfd_result_item.text(0) == "flow.xdmf"
+    assert window.cfd_panel._result_available
+
+
+def test_main_window_keeps_project_open_when_saved_cfd_result_is_missing(
+    qtbot,
+    tmp_path: Path,
+) -> None:
+    source_path = tmp_path / "vessel.stl"
+    project_path = tmp_path / "vessel.femxstudio"
+    job_directory = tmp_path / "cfd" / "run-001"
+    result_directory = job_directory / "result"
+    _write_stl(source_path)
+    _write_valid_cfd_result(result_directory)
+    session = StudioSession()
+    session.load_surface(source_path)
+    session.set_cfd_result(job_directory, result_directory)
+    session.save_project(project_path)
+    (result_directory / "status.json").unlink()
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    assert window.open_project(project_path)
+
+    assert window.session.surface is not None
+    assert window.cfd_result_item is not None
+    assert window.cfd_result_item.text(0) == "result (missing)"
+    assert not window.cfd_panel._result_available
+    assert "Saved CFD result is unavailable" in window.activity_log.toPlainText()
+    assert not window.session.is_dirty
 
 
 def test_main_window_uses_black_client_title_bar(qtbot) -> None:
@@ -510,6 +814,7 @@ def test_vtk_view_maps_boundary_metadata_to_cell_colors(qtbot) -> None:
     assert view.renderer.GetBackground2() == pytest.approx(theme_colors.background_top)
     assert not view.actor.GetProperty().GetEdgeVisibility()
     assert view.actor.GetProperty().GetEdgeColor() == pytest.approx(theme_colors.edge)
+    assert view.actor.GetProperty().GetEdgeOpacity() == pytest.approx(0.6)
     assert view.openings_actor.GetProperty().GetColor() == pytest.approx(
         theme_colors.openings
     )
@@ -521,10 +826,14 @@ def test_vtk_view_maps_boundary_metadata_to_cell_colors(qtbot) -> None:
     )
     view.set_mesh_edges_visible(True)
     view.set_mesh_edge_width(0.4)
+    view.set_mesh_edge_opacity(0.35)
     assert view.actor.GetProperty().GetEdgeVisibility()
     assert view.actor.GetProperty().GetLineWidth() == pytest.approx(0.4)
+    assert view.actor.GetProperty().GetEdgeOpacity() == pytest.approx(0.35)
     with pytest.raises(ValueError, match="positive and finite"):
         view.set_mesh_edge_width(0.0)
+    with pytest.raises(ValueError, match="between zero and one"):
+        view.set_mesh_edge_opacity(1.1)
     assert view.selection_mapper.GetResolveCoincidentTopology() == 1
     factor = reference(0.0)
     units = reference(0.0)
@@ -636,7 +945,9 @@ def test_main_window_controls_mesh_edge_overlay(qtbot) -> None:
     assert not window.mesh_edges_action.isChecked()
     assert not window.mesh_display_panel.edges_checkbox.isChecked()
     assert not window.mesh_display_panel.edge_width_spin.isEnabled()
+    assert not window.mesh_display_panel.edge_opacity_spin.isEnabled()
     assert window.mesh_display_panel.edge_width_spin.minimum() == pytest.approx(0.1)
+    assert window.mesh_display_panel.edge_opacity_spin.value() == 60
     assert (
         window.properties_stack.widget(1)
         .widget()
@@ -648,13 +959,17 @@ def test_main_window_controls_mesh_edge_overlay(qtbot) -> None:
     assert window.vtk_view.actor.GetProperty().GetEdgeVisibility()
     assert window.mesh_display_panel.edges_checkbox.isChecked()
     assert window.mesh_display_panel.edge_width_spin.isEnabled()
+    assert window.mesh_display_panel.edge_opacity_spin.isEnabled()
     window.mesh_display_panel.edge_width_spin.setValue(0.3)
+    window.mesh_display_panel.edge_opacity_spin.setValue(35)
     assert window.vtk_view.actor.GetProperty().GetLineWidth() == pytest.approx(0.3)
+    assert window.vtk_view.actor.GetProperty().GetEdgeOpacity() == pytest.approx(0.35)
 
     window.mesh_display_panel.edges_checkbox.click()
     assert not window.mesh_edges_action.isChecked()
     assert not window.vtk_view.actor.GetProperty().GetEdgeVisibility()
     assert not window.mesh_display_panel.edge_width_spin.isEnabled()
+    assert not window.mesh_display_panel.edge_opacity_spin.isEnabled()
 
 
 def test_vtk_view_previews_flips_and_cancels_plane_cut(qtbot) -> None:
