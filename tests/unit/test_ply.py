@@ -24,7 +24,7 @@ def test_loads_ascii_and_binary_ply_with_default_tag(
         writer.SetFileTypeToASCII()
     assert writer.Write() == 1
 
-    loaded = load_ply(path, length_unit="m")
+    loaded = load_ply(path)
     summary = summarize_surface(loaded)
 
     assert loaded.num_points == source.num_points

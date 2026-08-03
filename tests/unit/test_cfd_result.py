@@ -133,3 +133,62 @@ def test_reads_each_saved_xdmf_time_step(tmp_path: Path) -> None:
 
     with pytest.raises(IndexError, match="out of range"):
         series.read_step(2)
+
+
+def test_rejects_xdmf_without_nodal_velocity(tmp_path: Path) -> None:
+    path = tmp_path / "flow.xdmf"
+    path.write_text(
+        """<?xml version="1.0"?>
+        <Xdmf Version="2.0">
+          <Domain>
+            <Grid Name="flow" GridType="Uniform">
+              <Topology TopologyType="Tetrahedron" NumberOfElements="1">
+                <DataItem Dimensions="1 4" NumberType="Int" Format="XML">
+                  0 1 2 3
+                </DataItem>
+              </Topology>
+              <Geometry GeometryType="XYZ">
+                <DataItem Dimensions="4 3" NumberType="Float" Format="XML">
+                  0 0 0  1 0 0  0 1 0  0 0 1
+                </DataItem>
+              </Geometry>
+            </Grid>
+          </Domain>
+        </Xdmf>
+        """,
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="nodal velocity"):
+        CfdFlowSeries(path).read_step(0)
+
+
+def test_reports_missing_hdf5_referenced_by_xdmf(tmp_path: Path) -> None:
+    path = tmp_path / "flow.xdmf"
+    path.write_text(
+        """<?xml version="1.0"?>
+        <Xdmf Version="2.0">
+          <Domain>
+            <Grid Name="flow" GridType="Uniform">
+              <Topology TopologyType="Tetrahedron" NumberOfElements="1">
+                <DataItem Dimensions="1 4" NumberType="Int" Format="HDF">
+                  missing-flow.h5:/Mesh/topology
+                </DataItem>
+              </Topology>
+            </Grid>
+          </Domain>
+        </Xdmf>
+        """,
+        encoding="utf-8",
+    )
+
+    with pytest.raises(FileNotFoundError, match=r"missing HDF5.*missing-flow\.h5"):
+        CfdFlowSeries(path)
+
+
+def test_rejects_non_xdmf_flow_file(tmp_path: Path) -> None:
+    path = tmp_path / "flow.vtu"
+    path.write_text("data", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="must be an XDMF"):
+        CfdFlowSeries(path)

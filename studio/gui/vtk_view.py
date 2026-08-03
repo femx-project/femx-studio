@@ -218,7 +218,8 @@ class VtkSurfaceView(QWidget):
         self.actor.SetMapper(self.mapper)
         self.actor.GetProperty().SetInterpolationToFlat()
         self.actor.GetProperty().SetOpacity(1.0)
-        self.actor.GetProperty().SetEdgeColor(0.03, 0.06, 0.10)
+        self.actor.GetProperty().SetEdgeColor(0.0, 0.0, 0.0)
+        self.actor.GetProperty().SetEdgeOpacity(0.6)
         self.actor.GetProperty().SetLineWidth(1.0)
         self.actor.GetProperty().EdgeVisibilityOff()
         self.actor.ForceOpaqueOn()
@@ -390,8 +391,8 @@ class VtkSurfaceView(QWidget):
             self.flow_scalar_bar_widget.GetScalarBarRepresentation()
         )
         scalar_bar_representation.SetOrientation(1)
-        scalar_bar_representation.SetPosition(0.81, 0.14)
-        scalar_bar_representation.SetPosition2(0.17, 0.62)
+        scalar_bar_representation.SetPosition(0.88, 0.33)
+        scalar_bar_representation.SetPosition2(0.10, 0.34)
         scalar_bar_representation.SetShowBorderToActive()
 
         self.cut_plane = vtkPlane()
@@ -843,6 +844,14 @@ class VtkSurfaceView(QWidget):
         self.actor.GetProperty().SetLineWidth(float(width))
         self._render_if_visible()
 
+    def set_mesh_edge_opacity(self, opacity: float) -> None:
+        """Set triangle-edge opacity without changing the surface opacity."""
+
+        if not math.isfinite(opacity) or not 0.0 <= opacity <= 1.0:
+            raise ValueError("mesh edge opacity must be between zero and one")
+        self.actor.GetProperty().SetEdgeOpacity(float(opacity))
+        self._render_if_visible()
+
     def _set_colored_surface(self, surface: SurfaceModel) -> None:
         surface.validate()
         boundary_ids = surface.boundary_ids()
@@ -1005,9 +1014,9 @@ class VtkSurfaceView(QWidget):
             self._render_if_visible()
 
     def fit_to_view(self) -> None:
-        """Reset the camera so the current surface fills the view."""
+        """Reset the camera so the visible surface or CFD result fills the view."""
 
-        if self.surface is None:
+        if self.surface is None and self.flow_data is None:
             return
         self.renderer.ResetCamera()
         self.renderer.ResetCameraClippingRange()

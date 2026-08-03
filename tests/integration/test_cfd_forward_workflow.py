@@ -26,7 +26,7 @@ from tests.helpers import capped_cylinder_surface
     not os.environ.get("FEMX_CFD_RUNTIME"),
     reason="set FEMX_CFD_RUNTIME for the cross-project CFD test",
 )
-def test_studio_mesh_runs_through_installed_femx_forward(qtbot, tmp_path: Path) -> None:
+def test_studio_mesh_runs_through_installed_femx_cfd(qtbot, tmp_path: Path) -> None:
     runtime = CfdRuntimeLocator(
         application_directory=tmp_path / "application"
     ).resolve()

@@ -45,6 +45,9 @@ def test_view_displays_velocity_result_in_surface_units(qtbot) -> None:
     )
     assert view.flow_actor.GetVisibility()
     assert view.flow_actor.GetScale() == (1000.0, 1000.0, 1000.0)
+    assert view.renderer.GetActiveCamera().GetFocalPoint() == pytest.approx(
+        (0.5, 0.5, 0.5)
+    )
     assert view.flow_mapper.GetScalarRange() == (0.0, 0.3)
     assert not view.flow_mapper.GetInterpolateScalarsBeforeMapping()
     assert view.flow_automatic_range == (0.0, 0.3)
@@ -71,8 +74,8 @@ def test_view_displays_velocity_result_in_surface_units(qtbot) -> None:
     assert view.flow_scalar_bar_widget.GetResizable()
     scalar_bar_representation = view.flow_scalar_bar_widget.GetScalarBarRepresentation()
     assert scalar_bar_representation.GetOrientation() == 1
-    assert scalar_bar_representation.GetPosition() == pytest.approx((0.81, 0.14))
-    assert scalar_bar_representation.GetPosition2() == pytest.approx((0.17, 0.62))
+    assert scalar_bar_representation.GetPosition() == pytest.approx((0.88, 0.33))
+    assert scalar_bar_representation.GetPosition2() == pytest.approx((0.10, 0.34))
     low_color = view.flow_lookup_table.GetTableValue(0)
     high_color = view.flow_lookup_table.GetTableValue(255)
     assert low_color[2] > low_color[0]
@@ -141,9 +144,7 @@ def test_view_displays_velocity_result_in_surface_units(qtbot) -> None:
 
     view.flow_slice_representation.SetOrigin((0.4, 0.5, 0.5))
     view.flow_slice_representation.SetNormal((1.0, 1.0, 0.0))
-    with qtbot.waitSignal(
-        view.flow_slice_position_changed
-    ) as manual_position_signal:
+    with qtbot.waitSignal(view.flow_slice_position_changed) as manual_position_signal:
         view._move_flow_slice_plane()
     view.flow_slice_cutter.Update()
 
@@ -224,6 +225,16 @@ def test_cfd_result_controls_emit_display_settings(qtbot) -> None:
 
     assert component_signal.args == ["y"]
 
+    panel.fixed_color_range_checkbox.setChecked(False)
+    panel.set_automatic_color_range(2.0, 2.0 + 1.0e-12)
+
+    assert (
+        panel.color_range_minimum_spin.value()
+        < panel.color_range_maximum_spin.value()
+    )
+    assert panel.result_view_state.color_range_minimum < 2.0
+    assert panel.result_view_state.color_range_maximum > 2.0
+
     with qtbot.waitSignal(panel.slice_changed) as slice_signal:
         panel.slice_checkbox.setChecked(True)
 
@@ -236,9 +247,7 @@ def test_cfd_result_controls_emit_display_settings(qtbot) -> None:
     assert panel.slice_widget_checkbox.isEnabled()
     assert panel.slice_context_checkbox.isEnabled()
 
-    with qtbot.waitSignal(
-        panel.slice_smoothing_changed
-    ) as slice_smoothing_signal:
+    with qtbot.waitSignal(panel.slice_smoothing_changed) as slice_smoothing_signal:
         panel.slice_smooth_checkbox.setChecked(False)
 
     assert slice_smoothing_signal.args == [False]
@@ -357,9 +366,7 @@ def test_cfd_advanced_solver_settings_and_parallel_processes(qtbot) -> None:
 
     assert panel.setup.petsc_options[0].value == "gmres"
 
-    panel.backend_combo.setCurrentIndex(
-        panel.backend_combo.findData("resolve-cuda")
-    )
+    panel.backend_combo.setCurrentIndex(panel.backend_combo.findData("resolve-cuda"))
 
     assert panel.process_count_spin.value() == 1
     assert not panel.process_count_spin.isEnabled()
@@ -370,10 +377,10 @@ def test_cfd_advanced_solver_settings_and_parallel_processes(qtbot) -> None:
 
 
 def test_cfd_runtime_setting_is_outside_the_case_panel(qtbot, tmp_path: Path) -> None:
-    forward = tmp_path / "runtime" / "bin" / "femx-forward"
-    forward.parent.mkdir(parents=True)
-    forward.write_text(f"#!{sys.executable}\n", encoding="utf-8")
-    forward.chmod(0o755)
+    executable = tmp_path / "runtime" / "bin" / "femx-cfd"
+    executable.parent.mkdir(parents=True)
+    executable.write_text(f"#!{sys.executable}\n", encoding="utf-8")
+    executable.chmod(0o755)
     settings = QSettings(
         str(tmp_path / "settings.ini"),
         QSettings.Format.IniFormat,
@@ -395,7 +402,7 @@ def test_cfd_runtime_setting_is_outside_the_case_panel(qtbot, tmp_path: Path) ->
         dialog.layout().indexOf(dialog.status_value)
     )
 
-    dialog.executable_edit.setText(str(forward))
+    dialog.executable_edit.setText(str(executable))
     assert "Detected" in dialog.status_value.text()
     dialog.test_button.click()
     assert dialog.status_value.text().startswith("Testing ")
@@ -407,7 +414,7 @@ def test_cfd_runtime_setting_is_outside_the_case_panel(qtbot, tmp_path: Path) ->
     assert dialog.test_button.isEnabled()
     dialog.accept()
 
-    assert locator.configured_executable == str(forward.resolve())
+    assert locator.configured_executable == str(executable.resolve())
 
 
 def test_cfd_runtime_dialog_reports_automatic_conda_detection(
@@ -418,10 +425,10 @@ def test_cfd_runtime_dialog_reports_automatic_conda_detection(
     environment_root = tmp_path / "conda" / "envs"
     active = environment_root / "femx-studio"
     active.mkdir(parents=True)
-    forward = environment_root / "femx-cfd-test" / "bin" / "femx-forward"
-    forward.parent.mkdir(parents=True)
-    forward.write_text(f"#!{sys.executable}\n", encoding="utf-8")
-    forward.chmod(0o755)
+    executable = environment_root / "femx-cfd-test" / "bin" / "femx-cfd"
+    executable.parent.mkdir(parents=True)
+    executable.write_text(f"#!{sys.executable}\n", encoding="utf-8")
+    executable.chmod(0o755)
     monkeypatch.setattr(
         "studio.integration.cfd_runtime.shutil.which",
         lambda _name: None,
@@ -441,7 +448,7 @@ def test_cfd_runtime_dialog_reports_automatic_conda_detection(
 
     assert dialog.executable_edit.text() == ""
     assert "Automatic detection found" in dialog.status_value.text()
-    assert str(forward.resolve()) in dialog.status_value.text()
+    assert str(executable.resolve()) in dialog.status_value.text()
 
 
 def test_selecting_cfd_boundary_keeps_forward_cfd_workspace(qtbot) -> None:
@@ -527,6 +534,14 @@ def test_cfd_panel_explains_every_run_requirement(qtbot, tmp_path: Path) -> None
     assert panel.run_button.isEnabled()
     assert panel.readiness_labels["runtime"].property("readiness") == "ready"
 
+    failed_job = tmp_path / "new-job"
+    failed_job.mkdir()
+    (failed_job / "case.yaml").write_text("failed case\n", encoding="utf-8")
+    panel.set_error("CFD failed: unavailable solver")
+
+    assert panel.job_directory == str(failed_job)
+    assert panel.run_button.isEnabled()
+
 
 def test_zero_velocity_wall_and_positive_velocity_inlet_are_valid(qtbot) -> None:
     panel = CfdPanel()
@@ -605,7 +620,28 @@ def test_main_window_creates_and_runs_cfd_job(
     qtbot,
     tmp_path: Path,
 ) -> None:
-    script = tmp_path / "fake_forward.py"
+    script = tmp_path / "fake_cfd.py"
+    flow_xdmf = """<?xml version="1.0"?>
+<Xdmf Version="2.0">
+  <Domain>
+    <Grid Name="flow" GridType="Uniform">
+      <Topology TopologyType="Tetrahedron" NumberOfElements="1">
+        <DataItem Dimensions="1 4" NumberType="Int" Format="XML">0 1 2 3</DataItem>
+      </Topology>
+      <Geometry GeometryType="XYZ">
+        <DataItem Dimensions="4 3" NumberType="Float" Format="XML">
+          0 0 0  1 0 0  0 1 0  0 0 1
+        </DataItem>
+      </Geometry>
+      <Attribute Name="velocity" AttributeType="Vector" Center="Node">
+        <DataItem Dimensions="4 3" NumberType="Float" Format="XML">
+          1 0 0  1 0 0  1 0 0  1 0 0
+        </DataItem>
+      </Attribute>
+    </Grid>
+  </Domain>
+</Xdmf>
+"""
     script.write_text(
         f"#!{sys.executable}\n"
         "import json, sys\n"
@@ -613,7 +649,7 @@ def test_main_window_creates_and_runs_cfd_job(
         "args = sys.argv[1:]\n"
         "output = Path(args[args.index('--output') + 1])\n"
         "output.mkdir(parents=True)\n"
-        "(output / 'flow.xdmf').write_text('<Xdmf/>\\n')\n"
+        f"(output / 'flow.xdmf').write_text({flow_xdmf!r})\n"
         "(output / 'flow.h5').write_text('data')\n"
         "(output / 'case.yaml').write_text('case')\n"
         "(output / 'status.json').write_text(json.dumps({"
@@ -672,7 +708,10 @@ def test_main_window_creates_and_runs_cfd_job(
     )
 
     case = json.loads((tmp_path / "job" / "case.yaml").read_text())
-    assert case["inlet"]["boundary"] == "inlet"
+    inlet = next(
+        condition for condition in case["boundary_conditions"] if "profile" in condition
+    )
+    assert inlet["boundary"] == "inlet"
     assert case["mesh"]["length_unit"] == "m"
     assert window.cfd_result_item is not None
     assert window.cfd_result_item.text(0) == "flow.xdmf"
@@ -681,3 +720,41 @@ def test_main_window_creates_and_runs_cfd_job(
     assert window.cfd_panel.current_page is CfdPanelPage.RESULTS
     assert window.cfd_panel.status_value.text().startswith("Completed:")
     assert "solving" in window.activity_log.toPlainText()
+
+
+def test_main_window_prepares_user_selected_cfd_job_action(
+    qtbot, tmp_path: Path, monkeypatch
+) -> None:
+    directory = tmp_path / "run"
+    directory.mkdir()
+    (directory / "case.yaml").write_text("existing job\n", encoding="utf-8")
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window.cfd_panel.job_edit.setText(str(directory))
+    monkeypatch.setattr(
+        window,
+        "_choose_existing_cfd_job_action",
+        lambda _directory, _suggested: "create",
+    )
+
+    prepared = window._prepare_cfd_job_directory()
+
+    assert prepared == (tmp_path / "run-2", False)
+    assert window.cfd_panel.job_directory == str(tmp_path / "run-2")
+
+    window.cfd_panel.job_edit.setText(str(directory))
+    monkeypatch.setattr(
+        window,
+        "_choose_existing_cfd_job_action",
+        lambda _directory, _suggested: "replace",
+    )
+
+    assert window._prepare_cfd_job_directory() == (directory, True)
+
+    monkeypatch.setattr(
+        window,
+        "_choose_existing_cfd_job_action",
+        lambda _directory, _suggested: "cancel",
+    )
+
+    assert window._prepare_cfd_job_directory() is None

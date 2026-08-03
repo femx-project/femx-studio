@@ -96,6 +96,11 @@ class MeshingPanel(QWidget):
         self.status_value.setText("Surface requires validation")
         self._update_generate_enabled()
 
+    def update_length_unit(self, surface: SurfaceModel) -> None:
+        """Refresh unit-dependent controls without invalidating the mesh state."""
+
+        self.target_size_spin.setSuffix(f" {surface.length_unit}")
+
     def set_validation(self, report: SurfaceValidationReport) -> None:
         self._ready_for_meshing = report.is_valid_for_meshing
         if self._ready_for_meshing:
@@ -119,6 +124,17 @@ class MeshingPanel(QWidget):
             f"{summary.num_tetrahedra:,} tetrahedra and "
             f"{summary.num_nodes:,} nodes"
         )
+
+    def restore_generated_summary(
+        self,
+        summary: GmshMeshSummary,
+        target_size: float | None,
+    ) -> None:
+        """Restore the external mesh path and its generation option."""
+
+        self.set_output_path(str(summary.output_path))
+        self.target_size_spin.setValue(target_size or 0.0)
+        self.set_generated_summary(summary)
 
     def set_error(self, message: str) -> None:
         self.status_value.setText(message)

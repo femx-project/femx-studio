@@ -40,6 +40,7 @@ from studio.model import (
     SurfaceModel,
     estimate_cfd_flow_metrics,
 )
+from studio.project import CfdResultViewState
 
 
 def _positive_spin(
@@ -103,9 +104,7 @@ class _SolverOptionsEditor(QWidget):
             QHeaderView.ResizeMode.Stretch
         )
         self.table.verticalHeader().setVisible(False)
-        self.table.setSelectionBehavior(
-            QAbstractItemView.SelectionBehavior.SelectRows
-        )
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setMinimumHeight(128)
         self.table.itemChanged.connect(self.options_changed)
 
@@ -253,9 +252,7 @@ class CfdPanel(QWidget):
         self.process_count_spin.setObjectName("cfdParallelProcessesSpin")
         self.process_count_spin.setRange(1, 256)
         self.process_count_spin.setValue(1)
-        self.process_count_spin.setToolTip(
-            "Number of MPI processes used by PETSc"
-        )
+        self.process_count_spin.setToolTip("Number of MPI processes used by PETSc")
 
         self.backend_combo = QComboBox()
         self.backend_combo.setObjectName("cfdSolverBackendCombo")
@@ -265,9 +262,7 @@ class CfdPanel(QWidget):
         defaults = CfdSetup()
         self.petsc_options_editor = _SolverOptionsEditor("cfdPetscOptionsEditor")
         self.petsc_options_editor.set_options(defaults.petsc_options)
-        self.resolve_options_editor = _SolverOptionsEditor(
-            "cfdResolveOptionsEditor"
-        )
+        self.resolve_options_editor = _SolverOptionsEditor("cfdResolveOptionsEditor")
         self.resolve_options_editor.set_options(defaults.resolve_options)
 
         petsc_options_page = QWidget()
@@ -381,9 +376,7 @@ class CfdPanel(QWidget):
         self.slice_widget_checkbox.setToolTip(
             "Hide the interactive plane handle without hiding the slice"
         )
-        self.slice_widget_checkbox.toggled.connect(
-            self.slice_widget_visibility_changed
-        )
+        self.slice_widget_checkbox.toggled.connect(self.slice_widget_visibility_changed)
 
         self.slice_smooth_checkbox = QCheckBox("Smooth")
         self.slice_smooth_checkbox.setObjectName("cfdSliceSmoothCheckBox")
@@ -755,6 +748,18 @@ class CfdPanel(QWidget):
         self._setup = self._setup.for_boundary_ids(surface.boundaries)
         self._rebuild_boundary_table()
         self._setup = self.setup
+        self._update_estimated_metrics()
+        self._update_setup_status()
+        self._update_run_enabled()
+
+    def update_length_unit(self, surface: SurfaceModel) -> None:
+        """Refresh physical scales while preserving mesh and CFD configuration."""
+
+        if self._surface is None or self._surface.poly_data is not surface.poly_data:
+            self.set_surface(surface)
+            return
+        self._surface = surface
+        self.set_result_available(False)
         self._update_estimated_metrics()
         self._update_setup_status()
         self._update_run_enabled()
@@ -1131,8 +1136,10 @@ class CfdPanel(QWidget):
             return "Choose a new empty CFD job directory"
         job_path = Path(self.job_directory).expanduser()
         try:
-            if job_path.exists() and (not job_path.is_dir() or any(job_path.iterdir())):
-                return "Choose a new empty CFD job directory"
+            if job_path.exists() and not job_path.is_dir():
+                return "Choose a CFD job directory, not a file"
+            if job_path.exists():
+                next(job_path.iterdir(), None)
         except OSError:
             return "CFD job directory cannot be inspected"
         return None
@@ -1248,6 +1255,60 @@ class CfdPanel(QWidget):
         self._update_result_controls()
 
     @property
+    def result_view_state(self) -> CfdResultViewState:
+        """Return the result controls that belong to the saved project."""
+
+        return CfdResultViewState(
+            velocity_component=self.velocity_component,
+            fixed_color_range=self.fixed_color_range_checkbox.isChecked(),
+            color_range_minimum=self.color_range_minimum_spin.value(),
+            color_range_maximum=self.color_range_maximum_spin.value(),
+            time_step_index=(self.current_time_step if self._result_times else None),
+            slice_visible=self.slice_checkbox.isChecked(),
+            slice_axis=self.slice_axis,
+            slice_position=self.slice_position,
+            slice_smoothing=self.slice_smooth_checkbox.isChecked(),
+            slice_widget_visible=self.slice_widget_checkbox.isChecked(),
+            slice_context_visible=self.slice_context_checkbox.isChecked(),
+        )
+
+    def restore_result_view_state(self, state: CfdResultViewState) -> None:
+        """Restore controls without emitting user-edit signals."""
+
+        controls = (
+            self.velocity_component_combo,
+            self.fixed_color_range_checkbox,
+            self.color_range_minimum_spin,
+            self.color_range_maximum_spin,
+            self.slice_checkbox,
+            self.slice_axis_combo,
+            self.slice_position_slider,
+            self.slice_smooth_checkbox,
+            self.slice_widget_checkbox,
+            self.slice_context_checkbox,
+        )
+        blockers = [QSignalBlocker(control) for control in controls]
+        try:
+            self.velocity_component_combo.setCurrentIndex(
+                self.velocity_component_combo.findData(state.velocity_component)
+            )
+            self.fixed_color_range_checkbox.setChecked(state.fixed_color_range)
+            self.color_range_minimum_spin.setValue(state.color_range_minimum)
+            self.color_range_maximum_spin.setValue(state.color_range_maximum)
+            self.slice_checkbox.setChecked(state.slice_visible)
+            self.slice_axis_combo.setCurrentText(state.slice_axis.upper())
+            position = round(state.slice_position * 100.0)
+            self.slice_position_slider.setValue(position)
+            self.slice_smooth_checkbox.setChecked(state.slice_smoothing)
+            self.slice_widget_checkbox.setChecked(state.slice_widget_visible)
+            self.slice_context_checkbox.setChecked(state.slice_context_visible)
+        finally:
+            del blockers
+        self._update_slice_position_label(self.slice_position_slider.value())
+        self._update_color_range_controls()
+        self._update_slice_controls()
+
+    @property
     def current_time_step(self) -> int:
         return self.result_time_slider.value()
 
@@ -1273,6 +1334,15 @@ class CfdPanel(QWidget):
         ):
             self.color_range_minimum_spin.setValue(lower)
             self.color_range_maximum_spin.setValue(upper)
+            if (
+                self.color_range_minimum_spin.value()
+                >= self.color_range_maximum_spin.value()
+            ):
+                center = (lower + upper) * 0.5
+                display_step = 10.0 ** -self.color_range_minimum_spin.decimals()
+                padding = max(display_step, abs(center) * 1.0e-8)
+                self.color_range_minimum_spin.setValue(center - padding)
+                self.color_range_maximum_spin.setValue(center + padding)
 
     def _set_playback_icon(self, paused: bool) -> None:
         standard_icon = (
@@ -1413,12 +1483,8 @@ class CfdPanel(QWidget):
                 self.process_count_spin.setValue(1)
         self.process_count_spin.setEnabled(not self._busy and petsc_selected)
         self.solver_options_stack.setCurrentIndex(0 if petsc_selected else 1)
-        self.petsc_options_editor.set_editable(
-            not self._busy and petsc_selected
-        )
-        self.resolve_options_editor.set_editable(
-            not self._busy and not petsc_selected
-        )
+        self.petsc_options_editor.set_editable(not self._busy and petsc_selected)
+        self.resolve_options_editor.set_editable(not self._busy and not petsc_selected)
 
     def _update_run_enabled(self) -> None:
         blocker = self._run_blocker()

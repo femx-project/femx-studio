@@ -19,6 +19,6 @@ dependencies:
   - pytest-qt>=4
   - pip
   - pip:
-      - femx @ git+https://github.com/femx-project/femx.git@v0.4.0
-      - femx-cfd @ git+ssh://git@github.com/femx-project/femx-cfd.git@v0.4.0
+      - femx @ git+https://github.com/femx-project/femx.git@v0.9.0
+      - femx-cfd @ git+ssh://git@github.com/femx-project/femx-cfd.git@v0.5.4
       - ruff==0.15.22

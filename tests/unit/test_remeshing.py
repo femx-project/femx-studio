@@ -1,5 +1,6 @@
 """Whole-surface remeshing tests."""
 
+import gmsh
 import numpy as np
 import pytest
 
@@ -54,6 +55,23 @@ def test_remeshes_open_surface_without_closing_its_openings() -> None:
     assert result.validation.num_boundary_edges > 0
     assert result.validation.num_non_manifold_edges == 0
     assert result.validation.num_inconsistently_oriented_edges == 0
+
+
+def test_remesh_does_not_force_artificial_reparametrization_partitions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    observed: list[bool] = []
+    classify_surfaces = gmsh.model.mesh.classifySurfaces
+
+    def record_classification(*args, **kwargs):
+        observed.append(kwargs["forReparametrization"])
+        return classify_surfaces(*args, **kwargs)
+
+    monkeypatch.setattr(gmsh.model.mesh, "classifySurfaces", record_classification)
+
+    remesh_surface(capped_cylinder_surface(resolution=12), target_size=0.35)
+
+    assert observed == [False]
 
 
 def test_automatic_target_size_uses_current_surface_edges() -> None:

@@ -24,7 +24,7 @@ def test_loads_ascii_and_binary_stl_with_default_tag(
         writer.SetFileTypeToASCII()
     assert writer.Write() == 1
 
-    loaded = load_stl(path, length_unit="m")
+    loaded = load_stl(path)
     summary = summarize_surface(loaded)
 
     assert loaded.num_points == source.num_points
