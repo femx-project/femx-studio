@@ -2,6 +2,10 @@
 
 All notable changes to femx-studio are documented in this file.
 
+## v0.2.1
+
+- Updated the tested femx-cfd runtime to v0.6.0.
+
 ## v0.2.0
 
 - Added forward CFD setup, execution, and result visualization through
