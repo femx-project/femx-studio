@@ -34,6 +34,7 @@ def test_remeshes_closed_labeled_surface_to_requested_size() -> None:
     result = remesh_surface(source, target_size=0.35)
 
     assert result.target_size == pytest.approx(0.35)
+    assert result.smoothing_iterations == 3
     assert result.input_num_triangles == source.num_triangles
     assert result.output_num_triangles > source.num_triangles
     assert result.validation.is_valid_for_meshing
@@ -74,6 +75,89 @@ def test_remesh_does_not_force_artificial_reparametrization_partitions(
     assert observed == [False]
 
 
+def test_remesh_configures_generation_smoothing_and_relocates_final_nodes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    observed_options: dict[str, list[float]] = {}
+    observed: list[tuple[str, bool, int]] = []
+    set_number = gmsh.option.setNumber
+    optimize = gmsh.model.mesh.optimize
+
+    def record_option(name: str, value: float) -> None:
+        observed_options.setdefault(name, []).append(value)
+        set_number(name, value)
+
+    def record_optimization(
+        method: str = "",
+        force: bool = False,
+        niter: int = 1,
+        dimTags=(),
+    ) -> None:
+        observed.append((method, force, niter))
+        optimize(method, force, niter, dimTags)
+
+    monkeypatch.setattr(gmsh.option, "setNumber", record_option)
+    monkeypatch.setattr(gmsh.model.mesh, "optimize", record_optimization)
+
+    remesh_surface(capped_cylinder_surface(resolution=12), target_size=0.35)
+
+    assert observed_options["Mesh.Smoothing"] == [3]
+    assert observed == [("Relocate2D", True, 3)]
+
+
+def test_remesh_can_disable_generation_smoothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    observed_options: dict[str, list[float]] = {}
+    observed: list[tuple[str, int]] = []
+    set_number = gmsh.option.setNumber
+    optimize = gmsh.model.mesh.optimize
+
+    def record_option(name: str, value: float) -> None:
+        observed_options.setdefault(name, []).append(value)
+        set_number(name, value)
+
+    def record_optimization(
+        method: str = "",
+        force: bool = False,
+        niter: int = 1,
+        dimTags=(),
+    ) -> None:
+        observed.append((method, niter))
+        optimize(method, force, niter, dimTags)
+
+    monkeypatch.setattr(gmsh.option, "setNumber", record_option)
+    monkeypatch.setattr(gmsh.model.mesh, "optimize", record_optimization)
+
+    result = remesh_surface(
+        capped_cylinder_surface(resolution=12),
+        target_size=0.35,
+        smoothing_iterations=0,
+    )
+
+    assert result.smoothing_iterations == 0
+    assert observed_options["Mesh.Smoothing"] == [0]
+    assert observed == [("Relocate2D", 3)]
+
+
+def test_remesh_limits_gmsh_sizing_field_around_target(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    observed: dict[str, list[float]] = {}
+    set_number = gmsh.option.setNumber
+
+    def record_option(name: str, value: float) -> None:
+        observed.setdefault(name, []).append(value)
+        set_number(name, value)
+
+    monkeypatch.setattr(gmsh.option, "setNumber", record_option)
+
+    remesh_surface(capped_cylinder_surface(resolution=12), target_size=0.35)
+
+    assert observed["Mesh.MeshSizeMin"] == [pytest.approx(0.35 * 0.9)]
+    assert observed["Mesh.MeshSizeMax"] == [pytest.approx(0.35)]
+
+
 def test_automatic_target_size_uses_current_surface_edges() -> None:
     source = capped_cylinder_surface(resolution=12)
     estimated = estimate_surface_target_size(source)
@@ -87,3 +171,13 @@ def test_automatic_target_size_uses_current_surface_edges() -> None:
 def test_rejects_invalid_target_size(target_size: float) -> None:
     with pytest.raises(SurfaceRemeshError, match="positive and finite"):
         remesh_surface(capped_cylinder_surface(resolution=8), target_size)
+
+
+@pytest.mark.parametrize("iterations", [-1, 6, 1.5, True])
+def test_rejects_invalid_smoothing_iterations(iterations: object) -> None:
+    with pytest.raises(SurfaceRemeshError, match="integer from 0 to 5"):
+        remesh_surface(
+            capped_cylinder_surface(resolution=8),
+            target_size=0.35,
+            smoothing_iterations=iterations,
+        )

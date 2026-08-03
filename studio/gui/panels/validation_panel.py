@@ -65,3 +65,17 @@ class ValidationPanel(QWidget):
         self.orientation_value.setText(f"{report.num_inconsistently_oriented_edges:,}")
         self.degenerate_value.setText(f"{report.num_degenerate_triangles:,}")
         self.duplicate_value.setText(f"{report.num_duplicate_triangles:,}")
+
+    def clear(self) -> None:
+        """Restore the no-surface validation state."""
+
+        self.status_value.setText("No surface loaded")
+        for value in (
+            self.components_value,
+            self.boundary_edges_value,
+            self.non_manifold_value,
+            self.orientation_value,
+            self.degenerate_value,
+            self.duplicate_value,
+        ):
+            value.setText("—")

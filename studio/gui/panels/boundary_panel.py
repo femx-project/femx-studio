@@ -113,6 +113,13 @@ class BoundaryPanel(QWidget):
         else:
             self._set_selected_boundary(previous_selection)
 
+    def clear(self) -> None:
+        """Remove boundary rows when no Geometry remains loaded."""
+
+        self._surface = None
+        self.table.setRowCount(0)
+        self._set_selected_boundary(None)
+
     def _selection_changed(self) -> None:
         selected_rows = self.table.selectionModel().selectedRows()
         if not selected_rows:

@@ -96,6 +96,16 @@ class MeshingPanel(QWidget):
         self.status_value.setText("Surface requires validation")
         self._update_generate_enabled()
 
+    def clear(self) -> None:
+        """Restore the no-surface volume-mesh state."""
+
+        self._ready_for_meshing = False
+        self.output_edit.clear()
+        self.target_size_spin.setSuffix("")
+        self.target_size_spin.setValue(0.0)
+        self.status_value.setText("Load and prepare a surface before meshing")
+        self._update_generate_enabled()
+
     def update_length_unit(self, surface: SurfaceModel) -> None:
         """Refresh unit-dependent controls without invalidating the mesh state."""
 

@@ -7,6 +7,7 @@ from pathlib import Path
 from PySide6.QtCore import (
     QEvent,
     QFileInfo,
+    QPoint,
     QPointF,
     QProcess,
     QSettings,
@@ -41,6 +42,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListView,
     QMainWindow,
+    QMenu,
     QMenuBar,
     QMessageBox,
     QPlainTextEdit,
@@ -82,7 +84,6 @@ from studio.integration import (
     CfdRuntimeLocator,
     is_cfd_job_directory,
     load_cfd_result,
-    next_cfd_job_directory,
     write_cfd_job,
 )
 from studio.gui.property_section import PropertySection
@@ -103,7 +104,8 @@ from studio.gui.window_frame import (
     install_dialog_window_frame,
 )
 from studio.meshing import GmshMeshSummary
-from studio.model import SurfaceModel
+from studio.model import GeometryRevision, SurfaceModel
+from studio.processing import summarize_surface
 from studio.project import (
     PROJECT_EXTENSION,
     CfdResultReference,
@@ -115,6 +117,8 @@ _PAGE_ROLE = int(Qt.ItemDataRole.UserRole)
 _WORKSPACE_ROLE = _PAGE_ROLE + 1
 _BOUNDARY_ID_ROLE = _PAGE_ROLE + 2
 _CFD_SECTION_ROLE = _BOUNDARY_ID_ROLE + 1
+_GEOMETRY_REVISION_ROLE = _CFD_SECTION_ROLE + 1
+_CFD_RESULT_VISIBILITY_ROLE = _GEOMETRY_REVISION_ROLE + 1
 
 _GEOMETRY_PAGE = 0
 _SURFACE_MESH_PAGE = 1
@@ -607,6 +611,11 @@ class MainWindow(QMainWindow):
         self.cfd_flow_series: CfdFlowSeries | None = None
         self.vtk_view = VtkSurfaceView()
         self._cut_undo_available = False
+        self._updating_surface_layers = False
+        self._geometry_tree_items: dict[str, QTreeWidgetItem] = {}
+        self._visible_geometry_revision_ids: set[str] = set()
+        self._active_geometry_revision_id: str | None = None
+        self._selected_geometry_revision_id: str | None = None
         for panel in (
             self.import_panel,
             self.validation_panel,
@@ -798,13 +807,16 @@ class MainWindow(QMainWindow):
             _MODEL_WORKSPACE,
         )
         self.project_root_item.addChild(self.geometry_item)
-        self.source_surface_item = QTreeWidgetItem(("No surface loaded",))
+        self.no_geometry_item = QTreeWidgetItem(("No geometry loaded",))
         self._configure_project_item(
-            self.source_surface_item,
+            self.no_geometry_item,
             _GEOMETRY_PAGE,
             _MODEL_WORKSPACE,
         )
-        self.geometry_item.addChild(self.source_surface_item)
+        self.no_geometry_item.setFlags(
+            self.no_geometry_item.flags() & ~Qt.ItemFlag.ItemIsUserCheckable
+        )
+        self.geometry_item.addChild(self.no_geometry_item)
 
         self.boundaries_item = QTreeWidgetItem(("Boundaries",))
         self.boundaries_item.setIcon(0, _project_icon("boundaries"))
@@ -847,26 +859,14 @@ class MainWindow(QMainWindow):
         self.mesh_item.addChild(self.volume_mesh_item)
         self.volume_mesh_output_item: QTreeWidgetItem | None = None
 
-        self.simulation_item = QTreeWidgetItem(("Simulation",))
-        self.simulation_item.setIcon(0, _project_icon("simulation"))
+        self.cfd_item = QTreeWidgetItem(("CFD",))
+        self.cfd_item.setIcon(0, _project_icon("simulation"))
         self._configure_project_item(
-            self.simulation_item,
+            self.cfd_item,
             _CFD_PAGE,
             _CFD_WORKSPACE,
         )
-        self.project_root_item.addChild(self.simulation_item)
-        self.cfd_case_item = QTreeWidgetItem(("Forward CFD",))
-        self._configure_project_item(
-            self.cfd_case_item,
-            _CFD_PAGE,
-            _CFD_WORKSPACE,
-        )
-        self.cfd_case_item.setData(
-            0,
-            _CFD_SECTION_ROLE,
-            CfdPanelPage.SETUP.value,
-        )
-        self.simulation_item.addChild(self.cfd_case_item)
+        self.project_root_item.addChild(self.cfd_item)
         self.cfd_page_items: dict[CfdPanelPage, QTreeWidgetItem] = {}
         for page, title in (
             (CfdPanelPage.SETUP, "Physics"),
@@ -882,7 +882,7 @@ class MainWindow(QMainWindow):
                 _CFD_WORKSPACE,
             )
             item.setData(0, _CFD_SECTION_ROLE, page.value)
-            self.cfd_case_item.addChild(item)
+            self.cfd_item.addChild(item)
             self.cfd_page_items[page] = item
         self.cfd_setup_item = self.cfd_page_items[CfdPanelPage.SETUP]
         self.cfd_boundaries_item = self.cfd_page_items[CfdPanelPage.BOUNDARIES]
@@ -895,9 +895,16 @@ class MainWindow(QMainWindow):
         self.geometry_item.setExpanded(False)
         self.boundaries_item.setExpanded(False)
         self.mesh_item.setExpanded(False)
-        self.simulation_item.setExpanded(False)
+        self.cfd_item.setExpanded(False)
 
         self.project_tree.currentItemChanged.connect(self._show_property_page)
+        self.project_tree.itemChanged.connect(self._set_surface_layer_visibility)
+        self.project_tree.setContextMenuPolicy(
+            Qt.ContextMenuPolicy.CustomContextMenu
+        )
+        self.project_tree.customContextMenuRequested.connect(
+            self._show_project_tree_context_menu
+        )
         self.workspace_tabs.currentChanged.connect(self._switch_workspace)
         self.project_tree.clearSelection()
         self.project_tree.setCurrentItem(None)
@@ -1018,6 +1025,17 @@ class MainWindow(QMainWindow):
         self.properties_empty_state.setVisible(False)
         self.properties_stack.setVisible(True)
         self.properties_page_title.setText(current.text(0))
+        revision_id = current.data(0, _GEOMETRY_REVISION_ROLE)
+        if isinstance(revision_id, str):
+            self._selected_geometry_revision_id = revision_id
+            revision = self.session.geometry_revision(revision_id)
+            self.import_panel.set_summary(summarize_surface(revision.surface))
+            self.import_panel.set_activation_available(
+                revision_id != self.session.active_geometry_revision_id
+            )
+        else:
+            self._selected_geometry_revision_id = None
+            self.import_panel.set_activation_available(False)
         if page_index == _CFD_PAGE:
             cfd_page = current.data(0, _CFD_SECTION_ROLE)
             if isinstance(cfd_page, str):
@@ -1078,8 +1096,7 @@ class MainWindow(QMainWindow):
         }.get(workspace_index)
         if target is not None:
             if workspace_index == _CFD_WORKSPACE:
-                self.simulation_item.setExpanded(True)
-                self.cfd_case_item.setExpanded(True)
+                self.cfd_item.setExpanded(True)
             self.project_tree.setCurrentItem(target)
 
     def _set_activity_expanded(self, expanded: bool) -> None:
@@ -1102,13 +1119,275 @@ class MainWindow(QMainWindow):
 
         path = Path(source_path)
         self.project_root_item.setText(0, path.stem)
-        self.source_surface_item.setText(0, path.name)
-        self.source_surface_item.setToolTip(0, str(path))
+        self._active_geometry_revision_id = None
+        self._selected_geometry_revision_id = None
         if self.volume_mesh_output_item is not None:
             self.volume_mesh_item.removeChild(self.volume_mesh_output_item)
             self.volume_mesh_output_item = None
         self._clear_project_cfd_result()
-        self.project_tree.setCurrentItem(self.source_surface_item)
+        self._update_document_title()
+
+    def _update_geometry_history(
+        self,
+        revisions: object,
+        active_revision_id: str,
+    ) -> None:
+        """Rebuild the Geometry tree from the persistent linear history."""
+
+        if not isinstance(revisions, tuple) or not all(
+            isinstance(revision, GeometryRevision) for revision in revisions
+        ):
+            return
+        if not revisions:
+            self._updating_surface_layers = True
+            try:
+                self.geometry_item.takeChildren()
+                self.no_geometry_item = QTreeWidgetItem(("No geometry loaded",))
+                self._configure_project_item(
+                    self.no_geometry_item,
+                    _GEOMETRY_PAGE,
+                    _MODEL_WORKSPACE,
+                )
+                self.no_geometry_item.setFlags(
+                    self.no_geometry_item.flags()
+                    & ~Qt.ItemFlag.ItemIsUserCheckable
+                )
+                self.geometry_item.addChild(self.no_geometry_item)
+            finally:
+                self._updating_surface_layers = False
+            self._geometry_tree_items = {}
+            self._visible_geometry_revision_ids = set()
+            self._active_geometry_revision_id = None
+            self._selected_geometry_revision_id = None
+            self.vtk_view.set_geometry_history((), "", set())
+            return
+        revision_ids = {revision.revision_id for revision in revisions}
+        previous_active_id = self._active_geometry_revision_id
+        visible_ids = self._visible_geometry_revision_ids & revision_ids
+        if previous_active_id != active_revision_id:
+            if previous_active_id is not None:
+                visible_ids.discard(previous_active_id)
+            visible_ids.add(active_revision_id)
+        elif not visible_ids:
+            visible_ids.add(active_revision_id)
+
+        current_item = self.project_tree.currentItem()
+        current_revision_id = (
+            current_item.data(0, _GEOMETRY_REVISION_ROLE)
+            if current_item is not None
+            else None
+        )
+        select_geometry_item = previous_active_id is None or isinstance(
+            current_revision_id,
+            str,
+        )
+        if previous_active_id != active_revision_id and select_geometry_item:
+            preferred_selection = active_revision_id
+        elif (
+            isinstance(current_revision_id, str) and current_revision_id in revision_ids
+        ):
+            preferred_selection = current_revision_id
+        else:
+            preferred_selection = None
+
+        self._updating_surface_layers = True
+        try:
+            self.geometry_item.takeChildren()
+            self._geometry_tree_items = {}
+            for revision in revisions:
+                label = revision.label
+                if revision.revision_id == active_revision_id:
+                    label = f"{label} [Active]"
+                item = QTreeWidgetItem((label,))
+                self._configure_project_item(
+                    item,
+                    _GEOMETRY_PAGE,
+                    _MODEL_WORKSPACE,
+                )
+                item.setData(
+                    0,
+                    _GEOMETRY_REVISION_ROLE,
+                    revision.revision_id,
+                )
+                item.setCheckState(
+                    0,
+                    Qt.CheckState.Checked
+                    if revision.revision_id in visible_ids
+                    else Qt.CheckState.Unchecked,
+                )
+                detail = (
+                    f"{revision.operation} · "
+                    f"{revision.surface.num_triangles:,} triangles"
+                )
+                if revision.operation == "source" and self.session.source_path:
+                    detail = f"{self.session.source_path}\n{detail}"
+                item.setToolTip(0, detail)
+                self.geometry_item.addChild(item)
+                self._geometry_tree_items[revision.revision_id] = item
+        finally:
+            self._updating_surface_layers = False
+
+        self._visible_geometry_revision_ids = visible_ids
+        self._active_geometry_revision_id = active_revision_id
+        self._selected_geometry_revision_id = preferred_selection
+        self.vtk_view.set_geometry_history(
+            revisions,
+            active_revision_id,
+            visible_ids,
+        )
+        self.geometry_item.setExpanded(True)
+        selected_item = self._geometry_tree_items.get(preferred_selection or "")
+        if select_geometry_item and selected_item is not None:
+            self.project_tree.setCurrentItem(selected_item)
+
+    def _set_surface_layer_visibility(
+        self,
+        item: QTreeWidgetItem,
+        _column: int,
+    ) -> None:
+        """Map Geometry and CFD-result checkboxes to viewer layers."""
+
+        if self._updating_surface_layers:
+            return
+        if item.data(0, _CFD_RESULT_VISIBILITY_ROLE) is True:
+            visible = item.checkState(0) == Qt.CheckState.Checked
+            if visible:
+                self._set_active_geometry_layer_visible(False)
+            self.vtk_view.set_flow_visible(visible)
+            return
+        revision_id = item.data(0, _GEOMETRY_REVISION_ROLE)
+        if not isinstance(revision_id, str):
+            return
+        visible = item.checkState(0) == Qt.CheckState.Checked
+        if visible:
+            self._visible_geometry_revision_ids.add(revision_id)
+        else:
+            self._visible_geometry_revision_ids.discard(revision_id)
+        self.vtk_view.set_geometry_revision_visible(revision_id, visible)
+
+    def _set_active_geometry_layer_visible(self, visible: bool) -> None:
+        active_item = self._geometry_tree_items.get(
+            self.session.active_geometry_revision_id or ""
+        )
+        if active_item is not None:
+            active_item.setCheckState(
+                0,
+                Qt.CheckState.Checked if visible else Qt.CheckState.Unchecked,
+            )
+
+    def _show_project_tree_context_menu(self, position: QPoint) -> None:
+        """Offer dependency-aware actions for one Geometry history entry."""
+
+        item = self.project_tree.itemAt(position)
+        if item is None:
+            return
+        revision_id = item.data(0, _GEOMETRY_REVISION_ROLE)
+        if not isinstance(revision_id, str):
+            return
+        self.project_tree.setCurrentItem(item)
+        menu = self._build_geometry_context_menu(revision_id)
+        menu.exec(self.project_tree.viewport().mapToGlobal(position))
+
+    def _build_geometry_context_menu(self, revision_id: str) -> QMenu:
+        """Build the context menu separately so its actions are testable."""
+
+        self.session.geometry_revision(revision_id)
+        menu = QMenu(self.project_tree)
+        activate_action = menu.addAction("Set as Active")
+        activate_action.setEnabled(
+            revision_id != self.session.active_geometry_revision_id
+        )
+        delete_action = menu.addAction("Delete…")
+        activate_action.triggered.connect(self._activate_selected_geometry_revision)
+        delete_action.triggered.connect(
+            lambda: self._delete_geometry_revision(revision_id)
+        )
+        return menu
+
+    def _delete_geometry_revision(self, revision_id: str) -> bool:
+        """Confirm and delete one Geometry entry and all dependent state."""
+
+        try:
+            revision = self.session.geometry_revision(revision_id)
+            geometry_count, removes_mesh, removes_cfd = (
+                self.session.geometry_revision_deletion_summary(revision_id)
+            )
+        except ValueError:
+            return False
+
+        items = [
+            f"- {geometry_count} Geometry "
+            f"entr{'y' if geometry_count == 1 else 'ies'}"
+        ]
+        if removes_mesh:
+            items.append("- Volume mesh")
+        if removes_cfd:
+            items.append("- CFD result")
+        subject = "Source" if revision.operation == "source" else revision.label
+        choice = QMessageBox.warning(
+            self,
+            "Delete Geometry and dependent data",
+            f"Delete {subject} and all dependent data?\n\n"
+            "This will remove:\n"
+            + "\n".join(items)
+            + "\n\nExternal mesh files and CFD run directories will not be deleted.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if choice != QMessageBox.StandardButton.Yes:
+            return False
+        try:
+            self.session.delete_geometry_revision(revision_id)
+        except Exception as error:
+            self._show_status_message("Could not delete Geometry history")
+            QMessageBox.critical(
+                self,
+                "Could not delete Geometry history",
+                str(error),
+            )
+            return False
+        return True
+
+    def _clear_loaded_session(self) -> None:
+        """Restore the initial UI after deleting Geometry Source."""
+
+        self.project_root_item.setText(0, "Untitled")
+        self.project_root_item.setToolTip(0, "")
+        self.project_tree.clearSelection()
+        self.project_tree.setCurrentItem(None)
+        self._selected_geometry_revision_id = None
+        self._visible_geometry_revision_ids = set()
+        self._active_geometry_revision_id = None
+
+        self.boundaries_item.takeChildren()
+        self._boundary_tree_items = {}
+        self.no_boundaries_item = QTreeWidgetItem(("No boundaries",))
+        self._configure_project_item(
+            self.no_boundaries_item,
+            _BOUNDARIES_PAGE,
+            _MODEL_WORKSPACE,
+        )
+        self.boundaries_item.addChild(self.no_boundaries_item)
+        if self.volume_mesh_output_item is not None:
+            self.volume_mesh_item.removeChild(self.volume_mesh_output_item)
+            self.volume_mesh_output_item = None
+        self.surface_mesh_item.setToolTip(0, "")
+        self._clear_project_cfd_result()
+
+        self.vtk_view.clear()
+        self.import_panel.clear()
+        self.validation_panel.clear()
+        self.boundary_panel.clear()
+        self.openings_panel.clear()
+        self.cut_panel.clear()
+        self.remesh_panel.clear()
+        self.meshing_panel.clear()
+        self.cfd_panel.clear()
+        self._cut_undo_available = False
+        self.undo_cut_action.setEnabled(False)
+        self.fit_action.setEnabled(False)
+        self.save_project_action.setEnabled(False)
+        self.save_project_as_action.setEnabled(False)
         self._update_document_title()
 
     def _update_project_path(self, project_path: object) -> None:
@@ -1177,6 +1456,7 @@ class MainWindow(QMainWindow):
     def _clear_project_cfd_result(self) -> None:
         self.cfd_flow_series = None
         self.cfd_panel.set_result_available(False)
+        self.vtk_view.set_flow_visible(False)
         if self.cfd_result_item is not None:
             self.cfd_results_item.removeChild(self.cfd_result_item)
             self.cfd_result_item = None
@@ -1233,7 +1513,7 @@ class MainWindow(QMainWindow):
         self.open_project_action.setShortcut(QKeySequence("Ctrl+Shift+O"))
         self.open_project_action.triggered.connect(self._choose_project)
 
-        self.open_cfd_result_action = QAction("Open Simulation Result…", self)
+        self.open_cfd_result_action = QAction("Open CFD Result…", self)
         self.open_cfd_result_action.setObjectName("openCfdResultAction")
         self.open_cfd_result_action.triggered.connect(self._choose_cfd_flow_result)
 
@@ -1329,6 +1609,9 @@ class MainWindow(QMainWindow):
         self.import_panel.browse_requested.connect(self._choose_surface)
         self.import_panel.import_requested.connect(self._apply_import_settings)
         self.import_panel.length_unit_changed.connect(self.change_length_unit)
+        self.import_panel.activate_requested.connect(
+            self._activate_selected_geometry_revision
+        )
         self.openings_panel.detect_requested.connect(self.detect_openings)
         self.openings_panel.cap_all_requested.connect(self.cap_openings)
         self.cut_panel.start_requested.connect(self.start_plane_cut)
@@ -1398,10 +1681,12 @@ class MainWindow(QMainWindow):
         self.session.source_changed.connect(self.meshing_panel.set_source_path)
         self.session.source_changed.connect(self.cfd_panel.set_source_path)
         self.session.source_changed.connect(self._update_project_source)
+        self.session.session_cleared.connect(self._clear_loaded_session)
         self.session.project_path_changed.connect(self._update_project_path)
         self.session.dirty_changed.connect(self._update_document_title)
         self.session.surface_changed.connect(self.vtk_view.set_surface)
         self.session.surface_changed.connect(self._update_project_surface)
+        self.session.geometry_history_changed.connect(self._update_geometry_history)
         self.session.surface_changed.connect(
             lambda _surface: self.fit_action.setEnabled(True)
         )
@@ -1486,6 +1771,48 @@ class MainWindow(QMainWindow):
             return False
         return True
 
+    def _activate_selected_geometry_revision(self) -> bool:
+        """Use the selected stored Geometry state for subsequent operations."""
+
+        revision_id = self._selected_geometry_revision_id
+        if (
+            revision_id is None
+            or revision_id == self.session.active_geometry_revision_id
+        ):
+            return False
+        try:
+            self.session.activate_geometry_revision(revision_id)
+        except Exception as error:
+            self._show_status_message("Could not activate Geometry history entry")
+            QMessageBox.critical(
+                self,
+                "Could not activate Geometry history entry",
+                str(error),
+            )
+            return False
+        return True
+
+    def _confirm_truncate_geometry_history(self) -> bool:
+        """Confirm branching by removing revisions after the active entry."""
+
+        count = self.session.future_geometry_revision_count
+        if count == 0:
+            return True
+        revision = self.session.active_geometry_revision
+        label = revision.label if revision is not None else "the active entry"
+        choice = QMessageBox.warning(
+            self,
+            "Replace later Geometry history",
+            f"Continue processing from {label}?\n\n"
+            f"This will remove {count} later Geometry history "
+            f"entr{'y' if count == 1 else 'ies'} from the project. "
+            "Mesh or CFD references attached to those entries will be forgotten. "
+            "External files will not be deleted.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        return choice == QMessageBox.StandardButton.Yes
+
     def _update_length_unit(self, surface: SurfaceModel) -> None:
         """Refresh unit-dependent UI while retaining mesh and CFD settings."""
 
@@ -1543,7 +1870,7 @@ class MainWindow(QMainWindow):
 
         dialog = QFileDialog(
             self,
-            "Open simulation result",
+            "Open CFD result",
             "",
             "XDMF results (*.xdmf *.xmf);;All files (*)",
         )
@@ -1636,7 +1963,7 @@ class MainWindow(QMainWindow):
         initial = current if current.is_dir() else current.parent
         dialog = QFileDialog(
             self,
-            "Choose an empty CFD job directory",
+            "Choose a CFD job directory",
             str(initial),
         )
         dialog.setFileMode(QFileDialog.FileMode.Directory)
@@ -1669,42 +1996,31 @@ class MainWindow(QMainWindow):
             f"{runtime.source} · {runtime.cfd_executable.name}",
         )
 
-    def _choose_existing_cfd_job_action(
-        self, directory: Path, suggested_directory: Path
-    ) -> str:
-        """Ask whether to create another run or replace a recognized one."""
+    def _choose_existing_cfd_job_action(self, directory: Path) -> str:
+        """Ask whether to replace a recognized run or cancel."""
 
         dialog = QMessageBox(self)
         dialog.setWindowTitle("CFD job directory is not empty")
         dialog.setIcon(QMessageBox.Icon.Warning)
         dialog.setText(f"{directory} is not empty.")
+        recognized = is_cfd_job_directory(directory)
         dialog.setInformativeText(
-            "Create a new run to preserve it, or replace all existing contents."
+            "Replace all contents of this existing CFD run?"
+            if recognized
+            else "Studio can only replace a recognized femx-studio CFD run."
         )
-        create_button = dialog.addButton(
-            f"Create {suggested_directory.name}",
-            QMessageBox.ButtonRole.AcceptRole,
+        replace_button = dialog.addButton(
+            "Replace",
+            QMessageBox.ButtonRole.DestructiveRole,
         )
-        replace_button = None
-        if is_cfd_job_directory(directory):
-            replace_button = dialog.addButton(
-                "Replace Existing Run",
-                QMessageBox.ButtonRole.DestructiveRole,
-            )
-        else:
-            dialog.setInformativeText(
-                "This is not a recognized femx-studio CFD job, so Studio will not "
-                "delete it. Create a new run instead."
-            )
+        replace_button.setEnabled(recognized)
         cancel_button = dialog.addButton(QMessageBox.StandardButton.Cancel)
-        dialog.setDefaultButton(create_button)
+        dialog.setDefaultButton(cancel_button)
         dialog.setEscapeButton(cancel_button)
         dialog.exec()
         clicked = dialog.clickedButton()
         dialog.deleteLater()
-        if clicked is create_button:
-            return "create"
-        if replace_button is not None and clicked is replace_button:
+        if clicked is replace_button and recognized:
             return "replace"
         return "cancel"
 
@@ -1721,14 +2037,7 @@ class MainWindow(QMainWindow):
         if not nonempty:
             return directory, False
 
-        suggested_directory = next_cfd_job_directory(directory)
-        action = self._choose_existing_cfd_job_action(
-            directory,
-            suggested_directory,
-        )
-        if action == "create":
-            self.cfd_panel.job_edit.setText(str(suggested_directory))
-            return suggested_directory, False
+        action = self._choose_existing_cfd_job_action(directory)
         if action == "replace":
             return directory, True
         return None
@@ -1774,8 +2083,7 @@ class MainWindow(QMainWindow):
             self._clear_project_cfd_result()
             self.cfd_panel.set_busy(True)
             self.activity_toggle.setChecked(True)
-            self.simulation_item.setExpanded(True)
-            self.cfd_case_item.setExpanded(True)
+            self.cfd_item.setExpanded(True)
             self.project_tree.setCurrentItem(self.cfd_run_item)
             self.cfd_job.start(files.case_path, files.result_path)
         except Exception as error:
@@ -1848,17 +2156,13 @@ class MainWindow(QMainWindow):
     ) -> None:
         self._clear_project_cfd_result()
         resource_path = reference.resource_path
-        self.cfd_result_item = QTreeWidgetItem(
-            (f"{resource_path.name} (missing)",)
-        )
+        self.cfd_result_item = QTreeWidgetItem((f"{resource_path.name} (missing)",))
         self._configure_project_item(
             self.cfd_result_item,
             _CFD_PAGE,
             _CFD_WORKSPACE,
         )
-        detail = (
-            f"Saved CFD result is unavailable: {resource_path} ({message})"
-        )
+        detail = f"Saved CFD result is unavailable: {resource_path} ({message})"
         self.cfd_result_item.setToolTip(0, detail)
         self.cfd_results_item.addChild(self.cfd_result_item)
         self.cfd_results_item.setExpanded(True)
@@ -1896,10 +2200,11 @@ class MainWindow(QMainWindow):
             _CFD_SECTION_ROLE,
             CfdPanelPage.RESULTS.value,
         )
+        self.cfd_result_item.setData(0, _CFD_RESULT_VISIBILITY_ROLE, True)
+        self.cfd_result_item.setCheckState(0, Qt.CheckState.Checked)
         self.cfd_result_item.setToolTip(0, str(path))
         self.cfd_results_item.addChild(self.cfd_result_item)
-        self.simulation_item.setExpanded(True)
-        self.cfd_case_item.setExpanded(True)
+        self.cfd_item.setExpanded(True)
         self.cfd_results_item.setExpanded(True)
         self.project_tree.setCurrentItem(self.cfd_result_item)
         length_unit = (
@@ -1907,6 +2212,7 @@ class MainWindow(QMainWindow):
             if self.session.surface is not None
             else "m"
         )
+        self._set_active_geometry_layer_visible(False)
         self.vtk_view.set_flow_result(flow, length_unit)
         self.vtk_view.set_flow_component(state.velocity_component)
         self._sync_cfd_automatic_color_range()
@@ -2112,6 +2418,8 @@ class MainWindow(QMainWindow):
     def apply_plane_cut(self) -> bool:
         """Commit the plane currently displayed in the 3D view."""
 
+        if not self._confirm_truncate_geometry_history():
+            return False
         try:
             origin, normal, keep_positive = self.vtk_view.plane_cut_parameters()
             self.session.apply_plane_cut(
@@ -2149,6 +2457,8 @@ class MainWindow(QMainWindow):
     def cap_openings(self) -> bool:
         """Create labeled caps for all detected openings."""
 
+        if not self._confirm_truncate_geometry_history():
+            return False
         try:
             self.session.cap_detected_openings()
         except Exception as error:
@@ -2160,6 +2470,8 @@ class MainWindow(QMainWindow):
     def update_boundary(self, boundary_id: int, name: str) -> bool:
         """Apply boundary edits while keeping GUI errors recoverable."""
 
+        if not self._confirm_truncate_geometry_history():
+            return False
         try:
             self.session.update_boundary(boundary_id, name)
         except Exception as error:
@@ -2168,7 +2480,10 @@ class MainWindow(QMainWindow):
             return False
         return True
 
-    def remesh_surface(self, target_size: float | None = None) -> bool:
+    def remesh_surface(
+        self,
+        target_size: float | None = None,
+    ) -> bool:
         """Remesh the complete surface and report recoverable GUI failures."""
 
         if self.vtk_view.cut_active:
@@ -2177,6 +2492,8 @@ class MainWindow(QMainWindow):
                 "Could not remesh surface",
                 "Apply or cancel the active plane cut before remeshing.",
             )
+            return False
+        if not self._confirm_truncate_geometry_history():
             return False
 
         self.remesh_panel.set_busy(True)

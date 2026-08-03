@@ -11,6 +11,7 @@ from .cfd import (
     estimate_cfd_flow_metrics,
     petsc_options_arguments,
 )
+from .geometry_history import GeometryRevision
 from .surface import BOUNDARY_ID_ARRAY_NAME, SurfaceModel, SurfaceModelError
 
 __all__ = [
@@ -22,6 +23,7 @@ __all__ = [
     "CfdFlowMetrics",
     "CfdMetricsError",
     "CfdSetup",
+    "GeometryRevision",
     "SolverOption",
     "SurfaceModel",
     "SurfaceModelError",

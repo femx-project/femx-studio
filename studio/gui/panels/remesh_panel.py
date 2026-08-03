@@ -47,6 +47,10 @@ class RemeshPanel(QWidget):
         self.target_size_spin.setRange(0.0, 1.0e12)
         self.target_size_spin.setSpecialValueText("Automatic")
         self.target_size_spin.setValue(0.0)
+        self.target_size_spin.setToolTip(
+            "Preferred surface size. Gmsh's sizing field is limited to "
+            "90% through 100% of this target."
+        )
 
         options = QFormLayout()
         options.addRow("Target size", self.target_size_spin)
@@ -91,6 +95,15 @@ class RemeshPanel(QWidget):
             f"Automatic uses current median edge size: "
             f"{estimate:.6g} {surface.length_unit}"
         )
+        self._update_enabled()
+
+    def clear(self) -> None:
+        """Restore the no-surface remesh state."""
+
+        self._surface_available = False
+        self._undo_available = False
+        self.target_size_spin.setSuffix("")
+        self.status_value.setText("Load a surface before remeshing")
         self._update_enabled()
 
     def set_busy(self, busy: bool) -> None:

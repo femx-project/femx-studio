@@ -17,6 +17,11 @@ from .validation import SurfaceValidationReport, validate_surface
 
 
 _FEATURE_ANGLE_RADIANS = math.radians(40.0)
+_MINIMUM_SIZE_FACTOR = 0.90
+_MAXIMUM_SIZE_FACTOR = 1.00
+_DEFAULT_SMOOTHING_ITERATIONS = 3
+_MAXIMUM_SMOOTHING_ITERATIONS = 5
+_RELOCATE_ITERATIONS = 3
 
 
 class SurfaceRemeshError(RuntimeError):
@@ -29,6 +34,7 @@ class SurfaceRemeshResult:
 
     surface: SurfaceModel
     target_size: float
+    smoothing_iterations: int
     input_num_triangles: int
     output_num_triangles: int
     validation: SurfaceValidationReport
@@ -66,6 +72,16 @@ def _requested_target_size(
     if not np.isfinite(requested_size) or requested_size <= 0.0:
         raise SurfaceRemeshError("surface target size must be positive and finite")
     return float(requested_size)
+
+
+def _requested_smoothing_iterations(iterations: int) -> int:
+    if (
+        isinstance(iterations, bool)
+        or not isinstance(iterations, int)
+        or not 0 <= iterations <= _MAXIMUM_SMOOTHING_ITERATIONS
+    ):
+        raise SurfaceRemeshError("surface smoothing must be an integer from 0 to 5")
+    return iterations
 
 
 def _add_labeled_surfaces(surface: SurfaceModel) -> dict[int, int]:
@@ -259,17 +275,24 @@ def _validate_input(surface: SurfaceModel) -> SurfaceValidationReport:
 
 
 def remesh_surface(
-    surface: SurfaceModel, target_size: float | None = None
+    surface: SurfaceModel,
+    target_size: float | None = None,
+    smoothing_iterations: int = _DEFAULT_SMOOTHING_ITERATIONS,
 ) -> SurfaceRemeshResult:
-    """Uniformly remesh the whole surface while retaining boundary metadata.
+    """Remesh the whole surface around a uniform target while retaining labels.
 
     ``target_size=None`` infers a representative size from the current surface.
     Existing wall and cap labels seed separate Gmsh discrete surfaces, so their
-    shared curves are resampled together without merging the labels.
+    shared curves are resampled together without merging the labels. Gmsh's
+    sizing field is limited to 90% through 100% of the requested target.
+    ``smoothing_iterations`` controls Gmsh's generation-time smoothing from 0
+    (off) through 5; the final nodes are then relocated to reduce stretched
+    triangles.
     """
 
     input_report = _validate_input(surface)
     mesh_size = _requested_target_size(surface, target_size)
+    smoothing = _requested_smoothing_iterations(smoothing_iterations)
     input_openings = detect_openings(surface)
     if gmsh.isInitialized():
         raise SurfaceRemeshError(
@@ -281,9 +304,16 @@ def remesh_surface(
         gmsh.option.setNumber("General.Terminal", 0)
         gmsh.option.setNumber("Mesh.ElementOrder", 1)
         gmsh.option.setNumber("Mesh.Algorithm", 6)
-        gmsh.option.setNumber("Mesh.MeshSizeMin", mesh_size)
-        gmsh.option.setNumber("Mesh.MeshSizeMax", mesh_size)
+        gmsh.option.setNumber(
+            "Mesh.MeshSizeMin",
+            mesh_size * _MINIMUM_SIZE_FACTOR,
+        )
+        gmsh.option.setNumber(
+            "Mesh.MeshSizeMax",
+            mesh_size * _MAXIMUM_SIZE_FACTOR,
+        )
         gmsh.option.setNumber("Mesh.MeshSizeExtendFromBoundary", 0)
+        gmsh.option.setNumber("Mesh.Smoothing", smoothing)
         gmsh.model.add("femx-studio-surface-remesh")
         element_boundary_ids = _add_labeled_surfaces(surface)
 
@@ -310,6 +340,11 @@ def remesh_surface(
         surface_boundaries = _classified_surface_boundaries(element_boundary_ids)
         gmsh.model.mesh.createGeometry()
         gmsh.model.mesh.generate(2)
+        gmsh.model.mesh.optimize(
+            "Relocate2D",
+            force=True,
+            niter=_RELOCATE_ITERATIONS,
+        )
         points, triangles, boundary_ids = _extract_triangles(surface_boundaries)
     except SurfaceRemeshError:
         raise
@@ -351,6 +386,7 @@ def remesh_surface(
     return SurfaceRemeshResult(
         surface=remeshed,
         target_size=mesh_size,
+        smoothing_iterations=smoothing,
         input_num_triangles=surface.num_triangles,
         output_num_triangles=remeshed.num_triangles,
         validation=report,
