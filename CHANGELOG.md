@@ -2,6 +2,12 @@
 
 All notable changes to femx-studio are documented in this file.
 
+## v0.2.2
+
+- Rendered single-boundary surfaces with one uniform actor color instead of a
+  per-cell color buffer, avoiding OpenGL texture-buffer limits on large input
+  surfaces and software renderers.
+
 ## v0.2.1
 
 - Updated the tested femx-cfd runtime to v0.6.0.
