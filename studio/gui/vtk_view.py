@@ -594,13 +594,14 @@ class VtkSurfaceView(QWidget):
             if revision.revision_id == active_revision_id:
                 continue
             mapper = vtkPolyDataMapper()
-            mapper.SetScalarModeToUseCellFieldData()
-            mapper.SelectColorArray(_COLOR_ARRAY_NAME)
-            mapper.SetColorModeToDirectScalars()
-            mapper.ScalarVisibilityOn()
-            mapper.SetInputData(self._colored_poly_data(revision.surface))
             actor = vtkActor()
             actor.SetMapper(mapper)
+            self._configure_surface_coloring(
+                mapper,
+                actor,
+                revision.surface,
+                self._colored_poly_data(revision.surface),
+            )
             active_property = self.actor.GetProperty()
             actor.GetProperty().SetInterpolationToFlat()
             actor.GetProperty().SetOpacity(1.0)
@@ -1039,6 +1040,11 @@ class VtkSurfaceView(QWidget):
     @staticmethod
     def _colored_poly_data(surface: SurfaceModel) -> vtkPolyData:
         surface.validate()
+        display = vtkPolyData()
+        display.ShallowCopy(surface.poly_data)
+        if len(surface.boundaries) == 1:
+            return display
+
         boundary_ids = surface.boundary_ids()
         colors = vtkUnsignedCharArray()
         colors.SetName(_COLOR_ARRAY_NAME)
@@ -1048,16 +1054,39 @@ class VtkSurfaceView(QWidget):
             color = surface.boundaries[int(boundary_id)].color
             colors.SetTuple3(cell_id, *(round(component * 255) for component in color))
 
-        display = vtkPolyData()
-        display.ShallowCopy(surface.poly_data)
         display.GetCellData().AddArray(colors)
         display.GetCellData().SetActiveScalars(_COLOR_ARRAY_NAME)
         return display
 
+    @staticmethod
+    def _configure_surface_coloring(
+        mapper: vtkPolyDataMapper,
+        actor: vtkActor,
+        surface: SurfaceModel,
+        display: vtkPolyData,
+    ) -> None:
+        """Use a uniform actor color when per-cell colors are unnecessary."""
+
+        mapper.SetInputData(display)
+        if len(surface.boundaries) == 1:
+            mapper.ScalarVisibilityOff()
+            actor.GetProperty().SetColor(*next(iter(surface.boundaries.values())).color)
+            return
+
+        mapper.SetScalarModeToUseCellFieldData()
+        mapper.SelectColorArray(_COLOR_ARRAY_NAME)
+        mapper.SetColorModeToDirectScalars()
+        mapper.ScalarVisibilityOn()
+
     def _set_colored_surface(self, surface: SurfaceModel) -> None:
         self.surface = surface
         self.display_poly_data = self._colored_poly_data(surface)
-        self.mapper.SetInputData(self.display_poly_data)
+        self._configure_surface_coloring(
+            self.mapper,
+            self.actor,
+            surface,
+            self.display_poly_data,
+        )
 
     def start_plane_cut(self) -> None:
         """Show a draggable plane and preview the retained half-surface."""

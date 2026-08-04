@@ -368,8 +368,11 @@ def test_main_window_compares_and_activates_geometry_history_entry(
     comparison_mapper = window.vtk_view.geometry_comparison_mappers["geometry-0000"]
     assert comparison_actor.GetVisibility()
     assert comparison_actor.GetProperty().GetOpacity() == pytest.approx(1.0)
-    assert comparison_mapper.GetScalarVisibility()
-    assert comparison_mapper.GetInput().GetCellData().GetArray("boundary_color")
+    assert not comparison_mapper.GetScalarVisibility()
+    assert not comparison_mapper.GetInput().GetCellData().GetArray("boundary_color")
+    assert comparison_actor.GetProperty().GetColor() == pytest.approx(
+        source.boundaries[1].color
+    )
     window.vtk_view.set_mesh_edges_visible(True)
     window.vtk_view.set_mesh_edge_width(0.4)
     window.vtk_view.set_mesh_edge_opacity(0.35)
@@ -1091,7 +1094,21 @@ def test_file_dialog_icons_follow_active_theme(
         qapp.setStyleSheet(previous_style_sheet)
 
 
-def test_vtk_view_maps_boundary_metadata_to_cell_colors(qtbot) -> None:
+def test_vtk_view_uses_uniform_actor_color_for_single_boundary(qtbot) -> None:
+    surface = open_cylinder_surface(resolution=8)
+    view = VtkSurfaceView()
+    qtbot.addWidget(view)
+
+    view.set_surface(surface)
+
+    assert not view.mapper.GetScalarVisibility()
+    assert not view.display_poly_data.GetCellData().GetArray("boundary_color")
+    assert view.actor.GetProperty().GetColor() == pytest.approx(
+        next(iter(surface.boundaries.values())).color
+    )
+
+
+def test_vtk_view_maps_multiple_boundary_colors_to_cells(qtbot) -> None:
     surface = capped_cylinder_surface(resolution=8)
     view = VtkSurfaceView()
     qtbot.addWidget(view)
