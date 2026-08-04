@@ -2,6 +2,11 @@
 
 All notable changes to femx-studio are documented in this file.
 
+## v0.2.3
+
+- Rendered multi-boundary surfaces as constant-color boundary blocks, avoiding
+  OpenGL cell-color buffer limits after creating caps on large surfaces.
+
 ## v0.2.2
 
 - Rendered single-boundary surfaces with one uniform actor color instead of a

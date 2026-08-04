@@ -15,12 +15,13 @@ from vtkmodules.vtkCommonCore import (
     vtkCommand,
     vtkLookupTable,
     vtkObjectFactory,
-    vtkUnsignedCharArray,
+    vtkPoints,
 )
 from vtkmodules.vtkCommonDataModel import (
     vtkCellArray,
     vtkDataObject,
     vtkDataSet,
+    vtkMultiBlockDataSet,
     vtkPlane,
     vtkPolyData,
 )
@@ -43,12 +44,18 @@ from vtkmodules.vtkInteractionWidgets import (
 from vtkmodules.vtkRenderingAnnotation import vtkAxesActor, vtkScalarBarActor
 from vtkmodules.vtkRenderingCore import (
     vtkActor,
+    vtkCompositeDataDisplayAttributes,
+    vtkCompositePolyDataMapper,
     vtkDataSetMapper,
     vtkPolyDataMapper,
     vtkRenderer,
     vtkTextProperty,
 )
-from vtk.util.numpy_support import vtk_to_numpy
+from vtk.util.numpy_support import (
+    numpy_to_vtk,
+    numpy_to_vtkIdTypeArray,
+    vtk_to_numpy,
+)
 
 # Register the OpenGL backend and the standard mouse interaction style.
 import vtkmodules.vtkInteractionStyle  # noqa: F401
@@ -60,7 +67,6 @@ from studio.model import BoundarySource, GeometryRevision, SurfaceModel
 from studio.processing import OpeningLoop, detect_openings
 
 
-_COLOR_ARRAY_NAME = "boundary_color"
 _LENGTH_UNIT_DISPLAY_SCALES = {"mm": 1.0e3, "cm": 1.0e2, "m": 1.0}
 _VELOCITY_COMPONENTS = {
     "magnitude": (-1, "Magnitude [m/s]"),
@@ -208,11 +214,8 @@ class VtkSurfaceView(QWidget):
         self.renderer.GradientBackgroundOn()
         self.vtk_widget.GetRenderWindow().AddRenderer(self.renderer)
 
-        self.mapper = vtkPolyDataMapper()
-        self.mapper.SetScalarModeToUseCellFieldData()
-        self.mapper.SelectColorArray(_COLOR_ARRAY_NAME)
-        self.mapper.SetColorModeToDirectScalars()
-        self.mapper.ScalarVisibilityOn()
+        self.mapper = vtkCompositePolyDataMapper()
+        self.mapper.ScalarVisibilityOff()
 
         self.actor = vtkActor()
         self.actor.SetMapper(self.mapper)
@@ -330,7 +333,7 @@ class VtkSurfaceView(QWidget):
         self.geometry_history: tuple[GeometryRevision, ...] = ()
         self.active_geometry_revision_id: str | None = None
         self.visible_geometry_revision_ids: set[str] = set()
-        self.geometry_comparison_mappers: dict[str, vtkPolyDataMapper] = {}
+        self.geometry_comparison_mappers: dict[str, vtkCompositePolyDataMapper] = {}
         self.geometry_comparison_actors: dict[str, vtkActor] = {}
         self.geometry_comparison_opening_mappers: dict[str, vtkPolyDataMapper] = {}
         self.geometry_comparison_opening_actors: dict[str, vtkActor] = {}
@@ -489,6 +492,7 @@ class VtkSurfaceView(QWidget):
         self.set_geometry_history((), "", set())
         self.surface = None
         self.display_poly_data = None
+        self.mapper.SetCompositeDataDisplayAttributes(None)
         self.mapper.SetInputData(vtkPolyData())
         self.actor.SetVisibility(False)
         self.set_openings((), render=False)
@@ -593,14 +597,14 @@ class VtkSurfaceView(QWidget):
         for revision in revisions:
             if revision.revision_id == active_revision_id:
                 continue
-            mapper = vtkPolyDataMapper()
+            mapper = vtkCompositePolyDataMapper()
             actor = vtkActor()
             actor.SetMapper(mapper)
             self._configure_surface_coloring(
                 mapper,
                 actor,
                 revision.surface,
-                self._colored_poly_data(revision.surface),
+                self._display_poly_data(revision.surface),
             )
             active_property = self.actor.GetProperty()
             actor.GetProperty().SetInterpolationToFlat()
@@ -1038,49 +1042,92 @@ class VtkSurfaceView(QWidget):
         self._render_if_visible()
 
     @staticmethod
-    def _colored_poly_data(surface: SurfaceModel) -> vtkPolyData:
+    def _display_poly_data(surface: SurfaceModel) -> vtkPolyData:
         surface.validate()
         display = vtkPolyData()
         display.ShallowCopy(surface.poly_data)
-        if len(surface.boundaries) == 1:
-            return display
-
-        boundary_ids = surface.boundary_ids()
-        colors = vtkUnsignedCharArray()
-        colors.SetName(_COLOR_ARRAY_NAME)
-        colors.SetNumberOfComponents(3)
-        colors.SetNumberOfTuples(surface.num_triangles)
-        for cell_id, boundary_id in enumerate(boundary_ids):
-            color = surface.boundaries[int(boundary_id)].color
-            colors.SetTuple3(cell_id, *(round(component * 255) for component in color))
-
-        display.GetCellData().AddArray(colors)
-        display.GetCellData().SetActiveScalars(_COLOR_ARRAY_NAME)
         return display
 
     @staticmethod
+    def _boundary_blocks(
+        surface: SurfaceModel,
+    ) -> tuple[vtkMultiBlockDataSet, vtkCompositeDataDisplayAttributes]:
+        """Partition a surface for constant-color rendering by boundary."""
+
+        boundary_ids = surface.boundary_ids()
+        triangles = surface.triangles()
+        coordinates = surface.points()
+        blocks = vtkMultiBlockDataSet()
+        blocks.SetNumberOfBlocks(len(surface.boundaries))
+        attributes = vtkCompositeDataDisplayAttributes()
+
+        counts = {
+            boundary_id: int(np.count_nonzero(boundary_ids == boundary_id))
+            for boundary_id in surface.boundaries
+        }
+        largest_boundary_id = max(counts, key=counts.get)
+        for block_index, (boundary_id, boundary) in enumerate(
+            surface.boundaries.items()
+        ):
+            boundary_triangles = triangles[boundary_ids == boundary_id]
+            if boundary_id == largest_boundary_id:
+                block_points = surface.poly_data.GetPoints()
+                block_triangles = boundary_triangles
+            else:
+                point_ids, remapped = np.unique(
+                    boundary_triangles,
+                    return_inverse=True,
+                )
+                block_points = vtkPoints()
+                block_points.SetData(numpy_to_vtk(coordinates[point_ids], deep=True))
+                block_triangles = remapped.reshape((-1, 3))
+
+            polygons = vtkCellArray()
+            offsets = np.arange(
+                0,
+                3 * (len(block_triangles) + 1),
+                3,
+                dtype=np.int64,
+            )
+            polygons.SetData(
+                numpy_to_vtkIdTypeArray(offsets, deep=True),
+                numpy_to_vtkIdTypeArray(
+                    np.asarray(block_triangles, dtype=np.int64).reshape(-1),
+                    deep=True,
+                ),
+            )
+            block = vtkPolyData()
+            block.SetPoints(block_points)
+            block.SetPolys(polygons)
+            blocks.SetBlock(block_index, block)
+            attributes.SetBlockColor(block, boundary.color)
+
+        return blocks, attributes
+
+    @classmethod
     def _configure_surface_coloring(
-        mapper: vtkPolyDataMapper,
+        cls,
+        mapper: vtkCompositePolyDataMapper,
         actor: vtkActor,
         surface: SurfaceModel,
         display: vtkPolyData,
     ) -> None:
-        """Use a uniform actor color when per-cell colors are unnecessary."""
+        """Color boundaries without a surface-sized cell-color buffer."""
 
-        mapper.SetInputData(display)
+        mapper.ScalarVisibilityOff()
+        actor.GetProperty().SetColor(*next(iter(surface.boundaries.values())).color)
         if len(surface.boundaries) == 1:
-            mapper.ScalarVisibilityOff()
-            actor.GetProperty().SetColor(*next(iter(surface.boundaries.values())).color)
+            mapper.SetCompositeDataDisplayAttributes(None)
+            mapper.SetInputData(display)
             return
 
-        mapper.SetScalarModeToUseCellFieldData()
-        mapper.SelectColorArray(_COLOR_ARRAY_NAME)
-        mapper.SetColorModeToDirectScalars()
-        mapper.ScalarVisibilityOn()
+        blocks, attributes = cls._boundary_blocks(surface)
+        mapper.SetCompositeDataDisplayAttributes(attributes)
+        mapper.SetInputDataObject(blocks)
 
     def _set_colored_surface(self, surface: SurfaceModel) -> None:
         self.surface = surface
-        self.display_poly_data = self._colored_poly_data(surface)
+        self.display_poly_data = self._display_poly_data(surface)
         self._configure_surface_coloring(
             self.mapper,
             self.actor,
@@ -1150,8 +1197,13 @@ class VtkSurfaceView(QWidget):
             return
         self.cut_widget.Off()
         self.cut_active = False
-        if self.display_poly_data is not None:
-            self.mapper.SetInputData(self.display_poly_data)
+        if self.surface is not None and self.display_poly_data is not None:
+            self._configure_surface_coloring(
+                self.mapper,
+                self.actor,
+                self.surface,
+                self.display_poly_data,
+            )
         self.set_openings(self.openings)
         self.set_selected_boundary(self.selected_boundary_id)
         self._render_if_visible()
