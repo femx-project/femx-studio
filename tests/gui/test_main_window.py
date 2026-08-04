@@ -3,7 +3,6 @@
 import json
 from pathlib import Path
 
-import numpy as np
 import pytest
 from PySide6.QtCore import QPoint, QSize, Qt
 from PySide6.QtGui import QCursor, QGuiApplication, QKeySequence, QPalette
@@ -19,7 +18,6 @@ from PySide6.QtWidgets import (
 )
 from vtk import vtkCutter, vtkPLYWriter, vtkSTLWriter
 from vtkmodules.vtkCommonCore import reference
-from vtk.util.numpy_support import vtk_to_numpy
 
 from studio.gui import MainWindow, StudioSession, VtkSurfaceView
 from studio.gui.main_window import _configure_file_dialog
@@ -1102,13 +1100,12 @@ def test_vtk_view_uses_uniform_actor_color_for_single_boundary(qtbot) -> None:
     view.set_surface(surface)
 
     assert not view.mapper.GetScalarVisibility()
-    assert not view.display_poly_data.GetCellData().GetArray("boundary_color")
     assert view.actor.GetProperty().GetColor() == pytest.approx(
         next(iter(surface.boundaries.values())).color
     )
 
 
-def test_vtk_view_maps_multiple_boundary_colors_to_cells(qtbot) -> None:
+def test_vtk_view_maps_multiple_boundary_colors_to_blocks(qtbot) -> None:
     surface = capped_cylinder_surface(resolution=8)
     view = VtkSurfaceView()
     qtbot.addWidget(view)
@@ -1154,12 +1151,27 @@ def test_vtk_view_maps_multiple_boundary_colors_to_cells(qtbot) -> None:
     )
     view.set_surface(surface)
 
-    color_array = view.display_poly_data.GetCellData().GetArray("boundary_color")
-    colors = vtk_to_numpy(color_array)
-    labels = surface.boundary_ids()
-    for boundary_id, boundary in surface.boundaries.items():
-        expected = np.asarray([round(value * 255) for value in boundary.color])
-        assert np.all(colors[labels == boundary_id] == expected)
+    blocks = view.mapper.GetInputDataObject(0, 0)
+    attributes = view.mapper.GetCompositeDataDisplayAttributes()
+    assert blocks.GetNumberOfBlocks() == len(surface.boundaries)
+    assert not view.mapper.GetScalarVisibility()
+    assert not view.display_poly_data.GetCellData().GetArray("boundary_color")
+    assert (
+        sum(
+            blocks.GetBlock(index).GetNumberOfCells()
+            for index in range(blocks.GetNumberOfBlocks())
+        )
+        == surface.num_triangles
+    )
+    for index, boundary in enumerate(surface.boundaries.values()):
+        block = blocks.GetBlock(index)
+        assert attributes.HasBlockColor(block)
+        assert attributes.GetBlockColor(block) == pytest.approx(boundary.color)
+
+    view.start_plane_cut()
+    view.cancel_plane_cut()
+    restored_blocks = view.mapper.GetInputDataObject(0, 0)
+    assert restored_blocks.GetNumberOfBlocks() == len(surface.boundaries)
 
     view.set_selected_boundary(1)
     assert view.selection_actor.GetVisibility()
@@ -1304,7 +1316,8 @@ def test_vtk_view_previews_flips_and_cancels_plane_cut(qtbot) -> None:
 
     assert not view.cut_active
     assert not view.cut_widget.GetEnabled()
-    assert view.mapper.GetInput() is view.display_poly_data
+    restored_blocks = view.mapper.GetInputDataObject(0, 0)
+    assert restored_blocks.GetNumberOfBlocks() == 3
 
 
 def test_opening_workflow_updates_overlay_caps_and_boundaries(
