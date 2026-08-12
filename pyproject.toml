@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "femx-studio"
-version = "0.2.3"
+version = "0.2.4"
 description = "Desktop GUI for vascular preprocessing, meshing, and CFD execution."
 readme = "README.md"
 requires-python = ">=3.12"

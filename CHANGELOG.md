@@ -2,6 +2,10 @@
 
 All notable changes to femx-studio are documented in this file.
 
+## v0.2.4
+
+- Updated the tested femx-cfd runtime to v0.6.2.
+
 ## v0.2.3
 
 - Rendered multi-boundary surfaces as constant-color boundary blocks, avoiding
