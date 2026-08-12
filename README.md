@@ -32,7 +32,7 @@ or CFD job-directory files.
 ## Development setup
 
 Create the tested Conda environment, which includes femx v0.9.0 and femx-cfd
-v0.6.0:
+v0.6.2:
 
 ```bash
 conda env create --file environment.yml
