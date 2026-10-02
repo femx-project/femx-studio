@@ -7,14 +7,29 @@ See [CHANGELOG.md](CHANGELOG.md) for release history.
 
 ## Workflow
 
-1. Open an STL/PLY surface or a tagged Gmsh volume mesh.
+1. Open one or more STL/PLY surfaces or tagged Gmsh volume meshes.
 2. Cut and cap the vessel, edit boundary names, and remesh when needed.
 3. Generate a tetrahedral volume mesh.
 4. Assign CFD boundary conditions and solver settings.
 5. Select a job directory and run femx-cfd.
 
+When a cut plane crosses the surface more than once, Studio highlights each
+connected intersection contour. Click contours in the 3D view to choose which
+ones become cuts; a hovered contour changes color, and unselected intersections
+remain joined. The Cut Plane panel also provides **Select all** and **Clear**
+controls.
+
 The Geometry tree keeps the source and committed cut, cap, and remesh states.
 Each state can be shown, hidden, or made active for subsequent operations.
+
+Each imported geometry or opened project has an independent workspace at the
+top level of the project tree. Select any item below a workspace to switch its
+geometry, properties, mesh, and CFD state into the editor. **Open Mesh** accepts
+multiple files, and a workspace can be closed from its context menu.
+Checked Geometry items from every workspace are rendered together in the 3D
+view. Ctrl/Shift-select items from multiple workspaces before changing
+Display **Opacity** to adjust them together; select one workspace to set its
+opacity independently.
 
 Studio can also open a femx-cfd XDMF/XMF result directly. Keep any referenced
 HDF5 files at the paths recorded by the XDMF file.

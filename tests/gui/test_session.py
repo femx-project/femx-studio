@@ -204,8 +204,7 @@ def test_project_restores_volume_mesh_target_and_cfd_result_reference(
     assert restored.cfd_result.result_directory == result_directory.resolve()
     assert restored.cfd_result.view == view
     assert (
-        restored.cfd_result.geometry_revision_id
-        == restored.active_geometry_revision_id
+        restored.cfd_result.geometry_revision_id == restored.active_geometry_revision_id
     )
     assert not restored.is_dirty
 
@@ -610,9 +609,10 @@ def test_deleting_geometry_revision_removes_following_history_and_resources(
     removed = session.delete_geometry_revision("geometry-0002")
 
     assert removed == ("geometry-0002", "geometry-0003")
-    assert tuple(
-        revision.revision_id for revision in session.geometry_history
-    ) == ("geometry-0000", "geometry-0001")
+    assert tuple(revision.revision_id for revision in session.geometry_history) == (
+        "geometry-0000",
+        "geometry-0001",
+    )
     assert session.active_geometry_revision_id == "geometry-0001"
     assert session.volume_mesh_reference is None
     assert session.volume_mesh_summary is None
@@ -625,9 +625,10 @@ def test_deleting_geometry_revision_removes_following_history_and_resources(
     restored = StudioSession()
     restored.load_project(project_path)
 
-    assert tuple(
-        revision.revision_id for revision in restored.geometry_history
-    ) == ("geometry-0000", "geometry-0001")
+    assert tuple(revision.revision_id for revision in restored.geometry_history) == (
+        "geometry-0000",
+        "geometry-0001",
+    )
     assert restored.active_geometry_revision_id == "geometry-0001"
     assert restored.volume_mesh_reference is None
     assert restored.cfd_result is None

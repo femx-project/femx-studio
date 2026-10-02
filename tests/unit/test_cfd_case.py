@@ -101,8 +101,7 @@ def test_builds_forward_case_from_tag_assignments(tmp_path: Path) -> None:
         "platform": "cpu",
         "backend": "petsc",
         "petsc_options": (
-            "-ksp_type fgmres -pc_type bjacobi -sub_pc_type ilu "
-            "-ksp_rtol 1e-8"
+            "-ksp_type fgmres -pc_type bjacobi -sub_pc_type ilu -ksp_rtol 1e-8"
         ),
     }
 

@@ -22,6 +22,7 @@ from studio.processing import (
     cap_openings,
     cut_surface_with_plane,
     detect_openings,
+    plane_cut_candidates,
     validate_surface,
 )
 from tests.helpers import capped_cylinder_surface, surface_from_triangles
@@ -214,3 +215,62 @@ def test_keeps_largest_region_when_winding_surface_crosses_plane_repeatedly() ->
     assert result.validation.num_connected_components == 1
     assert len(openings) == 2
     assert capped.validation.is_valid_for_meshing
+
+
+def test_finds_connected_plane_cut_candidates() -> None:
+    candidates = plane_cut_candidates(
+        _winding_tube_surface(),
+        origin=(0.0, 0.0, 0.0),
+        normal=(1.0, 0.0, 0.0),
+    )
+
+    assert len(candidates) == 4
+    assert [candidate.candidate_id for candidate in candidates] == [0, 1, 2, 3]
+    assert [candidate.centroid[1] for candidate in candidates] == pytest.approx(
+        (1.0, 3.0, 5.0, 7.0), abs=0.01
+    )
+    assert all(candidate.closed for candidate in candidates)
+    assert all(candidate.length > 0.0 for candidate in candidates)
+
+
+def test_cuts_only_the_selected_plane_intersection() -> None:
+    source = _winding_tube_surface()
+    candidates = plane_cut_candidates(
+        source,
+        origin=(0.0, 0.0, 0.0),
+        normal=(1.0, 0.0, 0.0),
+    )
+
+    result = cut_surface_with_plane(
+        source,
+        origin=(0.0, 0.0, 0.0),
+        normal=(1.0, 0.0, 0.0),
+        selected_candidate_points=(candidates[0].representative_point,),
+    )
+    openings = detect_openings(result.surface)
+
+    assert len(openings) == 1
+    assert openings[0].centroid == pytest.approx((0.0, 1.0, 0.0), abs=0.01)
+    assert result.validation.num_connected_components == 1
+    assert result.validation.num_non_manifold_edges == 0
+    assert result.validation.num_inconsistently_oriented_edges == 0
+
+
+def test_rejects_inconsistent_selected_plane_intersections() -> None:
+    source = _winding_tube_surface()
+    candidates = plane_cut_candidates(
+        source,
+        origin=(0.0, 0.0, 0.0),
+        normal=(1.0, 0.0, 0.0),
+    )
+
+    with pytest.raises(SurfaceCutError, match="consistent kept side"):
+        cut_surface_with_plane(
+            source,
+            origin=(0.0, 0.0, 0.0),
+            normal=(1.0, 0.0, 0.0),
+            selected_candidate_points=(
+                candidates[0].representative_point,
+                candidates[2].representative_point,
+            ),
+        )

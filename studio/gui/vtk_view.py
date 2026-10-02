@@ -44,6 +44,7 @@ from vtkmodules.vtkInteractionWidgets import (
 from vtkmodules.vtkRenderingAnnotation import vtkAxesActor, vtkScalarBarActor
 from vtkmodules.vtkRenderingCore import (
     vtkActor,
+    vtkCellPicker,
     vtkCompositeDataDisplayAttributes,
     vtkCompositePolyDataMapper,
     vtkDataSetMapper,
@@ -64,7 +65,14 @@ from vtkmodules.vtkInteractionStyle import vtkInteractorStyleTrackballCamera
 
 from studio.gui.theme import DEFAULT_THEME, ViewerColors, viewer_colors_for
 from studio.model import BoundarySource, GeometryRevision, SurfaceModel
-from studio.processing import OpeningLoop, detect_openings
+from studio.processing import (
+    OpeningLoop,
+    PlaneCutCandidate,
+    SurfaceCutError,
+    cut_surface_with_plane,
+    detect_openings,
+    plane_cut_candidates,
+)
 
 
 _LENGTH_UNIT_DISPLAY_SCALES = {"mm": 1.0e3, "cm": 1.0e2, "m": 1.0}
@@ -197,6 +205,7 @@ class VtkSurfaceView(QWidget):
     """Display a surface using the color assigned to each boundary."""
 
     flow_slice_position_changed = Signal(float)
+    cut_candidates_changed = Signal(int, int)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -337,6 +346,9 @@ class VtkSurfaceView(QWidget):
         self.geometry_comparison_actors: dict[str, vtkActor] = {}
         self.geometry_comparison_opening_mappers: dict[str, vtkPolyDataMapper] = {}
         self.geometry_comparison_opening_actors: dict[str, vtkActor] = {}
+        self.workspace_overlay_mappers: dict[str, vtkCompositePolyDataMapper] = {}
+        self.workspace_overlay_actors: dict[str, vtkActor] = {}
+        self.surface_opacity = 1.0
         self.flow_data: vtkDataSet | None = None
         self.flow_visible = False
         self.flow_display_scale = 1.0
@@ -359,6 +371,18 @@ class VtkSurfaceView(QWidget):
         self.interaction_style = vtkInteractorStyleTrackballCamera()
         self.interactor.SetInteractorStyle(self.interaction_style)
         self._interactor_initialized = False
+        self.cut_candidate_picker = vtkCellPicker()
+        self.cut_candidate_picker.SetTolerance(0.01)
+        self.cut_candidate_picker.PickFromListOn()
+        self.cut_candidates: tuple[PlaneCutCandidate, ...] = ()
+        self.selected_cut_candidate_ids: set[int] = set()
+        self._hovered_cut_candidate_id: int | None = None
+        self.cut_candidate_mappers: dict[int, vtkPolyDataMapper] = {}
+        self.cut_candidate_actors: dict[int, vtkActor] = {}
+        self._cut_candidate_color = (0.34, 0.66, 0.90)
+        self._cut_candidate_selected_color = (0.72, 0.95, 0.29)
+        self._cut_candidate_hover_color = (1.0, 0.45, 0.08)
+        self._cut_candidate_selected_hover_color = (1.0, 0.90, 0.10)
 
         self.orientation_axes = vtkAxesActor()
         self.orientation_axes.SetXAxisLabelText("X")
@@ -423,6 +447,25 @@ class VtkSurfaceView(QWidget):
         self.cut_widget.SetDefaultRenderer(self.renderer)
         self.cut_widget.SetRepresentation(self.cut_representation)
         self.cut_widget.AddObserver(vtkCommand.InteractionEvent, self._move_cut_plane)
+        self.cut_widget.AddObserver(
+            vtkCommand.EndInteractionEvent,
+            self._finish_moving_cut_plane,
+        )
+        self.interactor.AddObserver(
+            vtkCommand.LeftButtonPressEvent,
+            self._pick_cut_candidate,
+            1.0,
+        )
+        self.interactor.AddObserver(
+            vtkCommand.MouseMoveEvent,
+            self._hover_cut_candidate,
+            1.0,
+        )
+        self.interactor.AddObserver(
+            vtkCommand.LeaveEvent,
+            self._leave_cut_candidates,
+            1.0,
+        )
         self.cut_active = False
         self.cut_keep_positive = True
         self.set_theme_colors(viewer_colors_for(DEFAULT_THEME))
@@ -437,11 +480,19 @@ class VtkSurfaceView(QWidget):
         dark_background = sum(colors.background) < 1.5
         for actor in self.geometry_comparison_actors.values():
             actor.GetProperty().SetEdgeColor(*colors.edge)
+        for actor in self.workspace_overlay_actors.values():
+            actor.GetProperty().SetEdgeColor(*colors.edge)
         for actor in self.geometry_comparison_opening_actors.values():
             actor.GetProperty().SetColor(*colors.openings)
         self.openings_actor.GetProperty().SetColor(*colors.openings)
         self.selection_actor.GetProperty().SetColor(*colors.selection)
         self.cut_representation.GetPlaneProperty().SetColor(*colors.cut_plane)
+        self._cut_candidate_color = tuple(
+            0.45 * colors.openings[index] + 0.55 * colors.background_top[index]
+            for index in range(3)
+        )
+        self._cut_candidate_selected_color = colors.cut_plane
+        self._update_cut_candidate_appearance()
         self.flow_slice_representation.GetPlaneProperty().SetColor(*colors.cut_plane)
         self.flow_slice_representation.GetOutlineProperty().SetColor(*colors.cut_plane)
         self.flow_slice_representation.GetNormalProperty().SetColor(*colors.cut_plane)
@@ -472,10 +523,9 @@ class VtkSurfaceView(QWidget):
         self.flow_actor.SetVisibility(False)
         self.flow_scalar_bar.SetVisibility(False)
         self.actor.GetProperty().SetRepresentationToSurface()
-        self.actor.GetProperty().SetOpacity(1.0)
+        self.actor.GetProperty().SetOpacity(self.surface_opacity)
         self.actor.GetProperty().LightingOn()
-        self.actor.ForceTranslucentOff()
-        self.actor.ForceOpaqueOn()
+        self._set_actor_opacity(self.actor, self.surface_opacity)
         self.actor.SetVisibility(
             not self.geometry_history
             or self.active_geometry_revision_id in self.visible_geometry_revision_ids
@@ -489,6 +539,7 @@ class VtkSurfaceView(QWidget):
 
         if self.cut_active:
             self.cancel_plane_cut()
+        self.set_workspace_overlays({})
         self.set_geometry_history((), "", set())
         self.surface = None
         self.display_poly_data = None
@@ -551,21 +602,18 @@ class VtkSurfaceView(QWidget):
         if visible:
             self.flow_scalar_bar_widget.On()
             self.actor.GetProperty().SetRepresentationToWireframe()
-            self.actor.GetProperty().SetOpacity(0.24)
+            self.actor.GetProperty().SetOpacity(0.24 * self.surface_opacity)
             self.actor.GetProperty().LightingOff()
             self.actor.ForceOpaqueOff()
             self.actor.ForceTranslucentOn()
         else:
             self.flow_scalar_bar_widget.Off()
             self.actor.GetProperty().SetRepresentationToSurface()
-            self.actor.GetProperty().SetOpacity(1.0)
+            self.actor.GetProperty().SetOpacity(self.surface_opacity)
             self.actor.GetProperty().LightingOn()
-            self.actor.ForceTranslucentOff()
-            self.actor.ForceOpaqueOn()
+            self._set_actor_opacity(self.actor, self.surface_opacity)
         self.flow_context_actor.SetVisibility(
-            visible
-            and self.flow_slice_enabled
-            and self.flow_slice_context_visible
+            visible and self.flow_slice_enabled and self.flow_slice_context_visible
         )
         if visible and self.flow_slice_enabled and self.flow_slice_widget_visible:
             self.flow_slice_widget.On()
@@ -608,13 +656,13 @@ class VtkSurfaceView(QWidget):
             )
             active_property = self.actor.GetProperty()
             actor.GetProperty().SetInterpolationToFlat()
-            actor.GetProperty().SetOpacity(1.0)
+            actor.GetProperty().SetOpacity(self.surface_opacity)
             actor.GetProperty().SetEdgeColor(*active_property.GetEdgeColor())
             actor.GetProperty().SetEdgeOpacity(active_property.GetEdgeOpacity())
             actor.GetProperty().SetLineWidth(active_property.GetLineWidth())
             actor.GetProperty().SetEdgeVisibility(active_property.GetEdgeVisibility())
             actor.GetProperty().LightingOn()
-            actor.ForceOpaqueOn()
+            self._set_actor_opacity(actor, self.surface_opacity)
             actor.PickableOff()
             actor.SetVisibility(
                 revision.revision_id in self.visible_geometry_revision_ids
@@ -1013,11 +1061,88 @@ class VtkSurfaceView(QWidget):
         self._set_colored_surface(surface)
         self.set_selected_boundary(selected_boundary_id)
 
+    @staticmethod
+    def _set_actor_opacity(actor: vtkActor, opacity: float) -> None:
+        actor.GetProperty().SetOpacity(opacity)
+        if opacity < 1.0:
+            actor.ForceOpaqueOff()
+            actor.ForceTranslucentOn()
+        else:
+            actor.ForceTranslucentOff()
+            actor.ForceOpaqueOn()
+
+    def set_surface_opacity(self, opacity: float) -> None:
+        """Set the active workspace surface opacity."""
+
+        if not math.isfinite(opacity) or not 0.0 <= opacity <= 1.0:
+            raise ValueError("surface opacity must be between zero and one")
+        self.surface_opacity = float(opacity)
+        active_opacity = (
+            0.24 * self.surface_opacity
+            if self.flow_data is not None and self.flow_visible
+            else self.surface_opacity
+        )
+        self._set_actor_opacity(self.actor, active_opacity)
+        for actor in self.geometry_comparison_actors.values():
+            self._set_actor_opacity(actor, self.surface_opacity)
+        self._render_if_visible()
+
+    def set_workspace_overlays(
+        self,
+        overlays: dict[str, tuple[SurfaceModel, float]],
+    ) -> None:
+        """Show selected non-active workspace surfaces in the same renderer."""
+
+        if set(overlays) == set(self.workspace_overlay_actors):
+            for workspace_id, (_surface, opacity) in overlays.items():
+                if not math.isfinite(opacity) or not 0.0 <= opacity <= 1.0:
+                    raise ValueError("workspace opacity must be between zero and one")
+                self._set_actor_opacity(
+                    self.workspace_overlay_actors[workspace_id],
+                    float(opacity),
+                )
+            self._render_if_visible()
+            return
+        for actor in self.workspace_overlay_actors.values():
+            self.renderer.RemoveActor(actor)
+        self.workspace_overlay_mappers = {}
+        self.workspace_overlay_actors = {}
+        active_property = self.actor.GetProperty()
+        for workspace_id, (surface, opacity) in overlays.items():
+            if not math.isfinite(opacity) or not 0.0 <= opacity <= 1.0:
+                raise ValueError("workspace opacity must be between zero and one")
+            mapper = vtkCompositePolyDataMapper()
+            actor = vtkActor()
+            actor.SetMapper(mapper)
+            self._configure_surface_coloring(
+                mapper,
+                actor,
+                surface,
+                self._display_poly_data(surface),
+            )
+            actor.GetProperty().SetInterpolationToFlat()
+            actor.GetProperty().SetEdgeColor(*active_property.GetEdgeColor())
+            actor.GetProperty().SetEdgeOpacity(active_property.GetEdgeOpacity())
+            actor.GetProperty().SetLineWidth(active_property.GetLineWidth())
+            actor.GetProperty().SetEdgeVisibility(active_property.GetEdgeVisibility())
+            actor.GetProperty().LightingOn()
+            self._set_actor_opacity(actor, float(opacity))
+            actor.PickableOff()
+            self.renderer.AddActor(actor)
+            self.workspace_overlay_mappers[workspace_id] = mapper
+            self.workspace_overlay_actors[workspace_id] = actor
+        if overlays and self.surface is not None:
+            self.fit_to_view()
+        else:
+            self._render_if_visible()
+
     def set_mesh_edges_visible(self, visible: bool) -> None:
         """Show or hide every surface-triangle edge over the shaded model."""
 
         self.actor.GetProperty().SetEdgeVisibility(bool(visible))
         for actor in self.geometry_comparison_actors.values():
+            actor.GetProperty().SetEdgeVisibility(bool(visible))
+        for actor in self.workspace_overlay_actors.values():
             actor.GetProperty().SetEdgeVisibility(bool(visible))
         self._render_if_visible()
 
@@ -1029,6 +1154,8 @@ class VtkSurfaceView(QWidget):
         self.actor.GetProperty().SetLineWidth(float(width))
         for actor in self.geometry_comparison_actors.values():
             actor.GetProperty().SetLineWidth(float(width))
+        for actor in self.workspace_overlay_actors.values():
+            actor.GetProperty().SetLineWidth(float(width))
         self._render_if_visible()
 
     def set_mesh_edge_opacity(self, opacity: float) -> None:
@@ -1038,6 +1165,8 @@ class VtkSurfaceView(QWidget):
             raise ValueError("mesh edge opacity must be between zero and one")
         self.actor.GetProperty().SetEdgeOpacity(float(opacity))
         for actor in self.geometry_comparison_actors.values():
+            actor.GetProperty().SetEdgeOpacity(float(opacity))
+        for actor in self.workspace_overlay_actors.values():
             actor.GetProperty().SetEdgeOpacity(float(opacity))
         self._render_if_visible()
 
@@ -1136,7 +1265,7 @@ class VtkSurfaceView(QWidget):
         )
 
     def start_plane_cut(self) -> None:
-        """Show a draggable plane and preview the retained half-surface."""
+        """Show a draggable plane and selectable intersection contours."""
 
         if self.surface is None or self.display_poly_data is None:
             raise RuntimeError("load a surface before cutting")
@@ -1162,6 +1291,7 @@ class VtkSurfaceView(QWidget):
         self.openings_actor.SetVisibility(False)
         self.cut_active = True
         self._move_cut_plane()
+        self._refresh_cut_candidates()
         self.cut_widget.On()
         self._render_if_visible()
 
@@ -1173,6 +1303,7 @@ class VtkSurfaceView(QWidget):
         self.cut_keep_positive = not self.cut_keep_positive
         self.cut_clipper.SetInsideOut(not self.cut_keep_positive)
         self.cut_clipper.Modified()
+        self._refresh_cut_preview()
         self._render_if_visible()
 
     def plane_cut_parameters(
@@ -1190,6 +1321,51 @@ class VtkSurfaceView(QWidget):
         normal = tuple(float(value) for value in self.cut_representation.GetNormal())
         return origin, normal, self.cut_keep_positive
 
+    def plane_cut_candidate_points(
+        self,
+    ) -> tuple[tuple[float, float, float], ...] | None:
+        """Return selected contour seeds, or ``None`` when all are selected."""
+
+        if not self.cut_active:
+            raise RuntimeError("no plane cut preview is active")
+        if not self.selected_cut_candidate_ids:
+            raise RuntimeError("select at least one cut intersection")
+        if len(self.selected_cut_candidate_ids) == len(self.cut_candidates):
+            return None
+        return tuple(
+            self.cut_candidates[candidate_id].representative_point
+            for candidate_id in sorted(self.selected_cut_candidate_ids)
+        )
+
+    def select_all_cut_candidates(self) -> None:
+        """Select every current plane/surface intersection."""
+
+        if not self.cut_active:
+            return
+        self.selected_cut_candidate_ids = {
+            candidate.candidate_id for candidate in self.cut_candidates
+        }
+        self._cut_candidate_selection_changed()
+
+    def clear_cut_candidate_selection(self) -> None:
+        """Leave all current plane/surface intersections unselected."""
+
+        if not self.cut_active:
+            return
+        self.selected_cut_candidate_ids.clear()
+        self._cut_candidate_selection_changed()
+
+    def toggle_cut_candidate(self, candidate_id: int) -> None:
+        """Toggle one candidate, as if its contour was clicked in the view."""
+
+        if not self.cut_active or not 0 <= candidate_id < len(self.cut_candidates):
+            return
+        if candidate_id in self.selected_cut_candidate_ids:
+            self.selected_cut_candidate_ids.remove(candidate_id)
+        else:
+            self.selected_cut_candidate_ids.add(candidate_id)
+        self._cut_candidate_selection_changed()
+
     def cancel_plane_cut(self) -> None:
         """Remove the plane and restore the unmodified surface display."""
 
@@ -1197,6 +1373,11 @@ class VtkSurfaceView(QWidget):
             return
         self.cut_widget.Off()
         self.cut_active = False
+        self._clear_cut_candidate_actors()
+        self.cut_candidates = ()
+        self.selected_cut_candidate_ids.clear()
+        self._hovered_cut_candidate_id = None
+        self.cut_candidates_changed.emit(0, 0)
         if self.surface is not None and self.display_poly_data is not None:
             self._configure_surface_coloring(
                 self.mapper,
@@ -1212,7 +1393,206 @@ class VtkSurfaceView(QWidget):
         self.cut_representation.GetPlane(self.cut_plane)
         self.cut_plane.Modified()
         self.cut_clipper.Modified()
+        self._hovered_cut_candidate_id = None
+        self.mapper.SetCompositeDataDisplayAttributes(None)
+        self.mapper.SetInputConnection(self.cut_connectivity.GetOutputPort())
+        for actor in self.cut_candidate_actors.values():
+            actor.SetVisibility(False)
         self._render_if_visible()
+
+    def _finish_moving_cut_plane(self, *_args: object) -> None:
+        self._move_cut_plane()
+        self._refresh_cut_candidates()
+
+    def _refresh_cut_candidates(self) -> None:
+        if not self.cut_active or self.surface is None:
+            return
+        previous_candidates = self.cut_candidates
+        previous_selected = self.selected_cut_candidate_ids.copy()
+        previously_selected_all = bool(previous_candidates) and len(
+            previous_selected
+        ) == len(previous_candidates)
+        selected_centroids = tuple(
+            previous_candidates[candidate_id].centroid
+            for candidate_id in sorted(previous_selected)
+        )
+        origin = tuple(float(value) for value in self.cut_representation.GetOrigin())
+        normal = tuple(float(value) for value in self.cut_representation.GetNormal())
+        try:
+            candidates = plane_cut_candidates(self.surface, origin, normal)
+        except SurfaceCutError:
+            candidates = ()
+
+        self._clear_cut_candidate_actors()
+        self.cut_candidates = candidates
+        if not previous_candidates or previously_selected_all:
+            self.selected_cut_candidate_ids = {
+                candidate.candidate_id for candidate in candidates
+            }
+        elif not candidates:
+            self.selected_cut_candidate_ids = set()
+        else:
+            self.selected_cut_candidate_ids = {
+                min(
+                    candidates,
+                    key=lambda candidate: sum(
+                        (candidate.centroid[axis] - centroid[axis]) ** 2
+                        for axis in range(3)
+                    ),
+                ).candidate_id
+                for centroid in selected_centroids
+            }
+        for candidate in candidates:
+            points = vtkPoints()
+            lines = vtkCellArray()
+            for first, second in candidate.segments:
+                first_id = points.InsertNextPoint(*first)
+                second_id = points.InsertNextPoint(*second)
+                lines.InsertNextCell(2, (first_id, second_id))
+            contour = vtkPolyData()
+            contour.SetPoints(points)
+            contour.SetLines(lines)
+
+            mapper = vtkPolyDataMapper()
+            mapper.SetInputData(contour)
+            mapper.ScalarVisibilityOff()
+            mapper.SetResolveCoincidentTopologyToPolygonOffset()
+            mapper.SetRelativeCoincidentTopologyLineOffsetParameters(-2.0, -2.0)
+            actor = vtkActor()
+            actor.SetMapper(mapper)
+            actor.GetProperty().RenderLinesAsTubesOn()
+            actor.GetProperty().LightingOff()
+            actor.ForceOpaqueOn()
+            self.renderer.AddActor(actor)
+            self.cut_candidate_picker.AddPickList(actor)
+            self.cut_candidate_mappers[candidate.candidate_id] = mapper
+            self.cut_candidate_actors[candidate.candidate_id] = actor
+
+        self._update_cut_candidate_appearance()
+        self.cut_candidates_changed.emit(
+            len(self.cut_candidates),
+            len(self.selected_cut_candidate_ids),
+        )
+        self._refresh_cut_preview()
+        self._render_if_visible()
+
+    def _clear_cut_candidate_actors(self) -> None:
+        for actor in self.cut_candidate_actors.values():
+            self.renderer.RemoveActor(actor)
+        self._hovered_cut_candidate_id = None
+        self.cut_candidate_picker.InitializePickList()
+        self.cut_candidate_mappers.clear()
+        self.cut_candidate_actors.clear()
+
+    def _update_cut_candidate_appearance(self) -> None:
+        for candidate_id, actor in self.cut_candidate_actors.items():
+            selected = candidate_id in self.selected_cut_candidate_ids
+            hovered = candidate_id == self._hovered_cut_candidate_id
+            if selected and hovered:
+                color = self._cut_candidate_selected_hover_color
+            elif hovered:
+                color = self._cut_candidate_hover_color
+            elif selected:
+                color = self._cut_candidate_selected_color
+            else:
+                color = self._cut_candidate_color
+            actor.GetProperty().SetColor(*color)
+            line_width = 8.0 if hovered else 6.0 if selected else 3.0
+            actor.GetProperty().SetLineWidth(line_width)
+            actor.SetVisibility(self.cut_active)
+
+    def _set_hovered_cut_candidate(self, candidate_id: int | None) -> None:
+        if candidate_id is not None and candidate_id not in self.cut_candidate_actors:
+            candidate_id = None
+        if candidate_id == self._hovered_cut_candidate_id:
+            return
+        self._hovered_cut_candidate_id = candidate_id
+        self._update_cut_candidate_appearance()
+        self._render_if_visible()
+
+    def _cut_candidate_selection_changed(self) -> None:
+        self._update_cut_candidate_appearance()
+        self.cut_candidates_changed.emit(
+            len(self.cut_candidates),
+            len(self.selected_cut_candidate_ids),
+        )
+        self._refresh_cut_preview()
+        self._render_if_visible()
+
+    def _refresh_cut_preview(self) -> None:
+        if self.surface is None or self.display_poly_data is None:
+            return
+        if not self.selected_cut_candidate_ids:
+            self._configure_surface_coloring(
+                self.mapper,
+                self.actor,
+                self.surface,
+                self.display_poly_data,
+            )
+            return
+        if len(self.selected_cut_candidate_ids) == len(self.cut_candidates):
+            self.mapper.SetCompositeDataDisplayAttributes(None)
+            self.mapper.SetInputConnection(self.cut_connectivity.GetOutputPort())
+            return
+
+        origin = tuple(float(value) for value in self.cut_representation.GetOrigin())
+        normal = tuple(float(value) for value in self.cut_representation.GetNormal())
+        selected_points = tuple(
+            self.cut_candidates[candidate_id].representative_point
+            for candidate_id in sorted(self.selected_cut_candidate_ids)
+        )
+        try:
+            result = cut_surface_with_plane(
+                self.surface,
+                origin,
+                normal,
+                keep_positive=self.cut_keep_positive,
+                selected_candidate_points=selected_points,
+            )
+        except SurfaceCutError:
+            self._configure_surface_coloring(
+                self.mapper,
+                self.actor,
+                self.surface,
+                self.display_poly_data,
+            )
+            return
+        preview = self._display_poly_data(result.surface)
+        self._configure_surface_coloring(
+            self.mapper,
+            self.actor,
+            result.surface,
+            preview,
+        )
+
+    def _candidate_at_event_position(self) -> int | None:
+        if not self.cut_active or not self.cut_candidate_actors:
+            return None
+        x_position, y_position = self.interactor.GetEventPosition()
+        if not self.cut_candidate_picker.Pick(
+            x_position,
+            y_position,
+            0.0,
+            self.renderer,
+        ):
+            return None
+        picked_actor = self.cut_candidate_picker.GetActor()
+        for candidate_id, actor in self.cut_candidate_actors.items():
+            if picked_actor == actor:
+                return candidate_id
+        return None
+
+    def _hover_cut_candidate(self, *_args: object) -> None:
+        self._set_hovered_cut_candidate(self._candidate_at_event_position())
+
+    def _leave_cut_candidates(self, *_args: object) -> None:
+        self._set_hovered_cut_candidate(None)
+
+    def _pick_cut_candidate(self, *_args: object) -> None:
+        candidate_id = self._candidate_at_event_position()
+        if candidate_id is not None:
+            self._set_hovered_cut_candidate(candidate_id)
+            self.toggle_cut_candidate(candidate_id)
 
     def set_selected_boundary(
         self, boundary_id: int | None, *, render: bool = True

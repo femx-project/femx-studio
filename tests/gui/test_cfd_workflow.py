@@ -258,8 +258,7 @@ def test_cfd_result_controls_emit_display_settings(qtbot) -> None:
     panel.set_automatic_color_range(2.0, 2.0 + 1.0e-12)
 
     assert (
-        panel.color_range_minimum_spin.value()
-        < panel.color_range_maximum_spin.value()
+        panel.color_range_minimum_spin.value() < panel.color_range_maximum_spin.value()
     )
     assert panel.result_view_state.color_range_minimum < 2.0
     assert panel.result_view_state.color_range_maximum > 2.0
@@ -590,10 +589,13 @@ def test_zero_velocity_wall_and_positive_velocity_inlet_are_valid(qtbot) -> None
     assert second_combo.currentData() == "velocity_inlet"
     assert panel._condition_widgets[0][1].value() == 0.0
     assert panel._condition_widgets[1][1].value() == 0.1
-    assert sum(
-        condition.kind is CfdBoundaryConditionKind.VELOCITY_INLET
-        for condition in panel.setup.boundary_conditions
-    ) == 2
+    assert (
+        sum(
+            condition.kind is CfdBoundaryConditionKind.VELOCITY_INLET
+            for condition in panel.setup.boundary_conditions
+        )
+        == 2
+    )
     assert panel.setup.validation_error(surface.boundaries) is None
 
 

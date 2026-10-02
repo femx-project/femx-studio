@@ -169,6 +169,14 @@ class StudioSession(QObject):
         return bool(self.source_surface is not None and not self.surface_is_source)
 
     @property
+    def can_undo_plane_cut(self) -> bool:
+        return self._operation_is_undoable("plane_cut")
+
+    @property
+    def can_undo_surface_remesh(self) -> bool:
+        return self._operation_is_undoable("surface_remesh")
+
+    @property
     def active_geometry_revision(self) -> GeometryRevision | None:
         return next(
             (
@@ -736,6 +744,7 @@ class StudioSession(QObject):
         normal: tuple[float, float, float],
         *,
         keep_positive: bool = True,
+        selected_candidate_points: tuple[tuple[float, float, float], ...] | None = None,
     ) -> PlaneCutResult:
         """Apply a plane cut and append the previous state to undo history."""
 
@@ -762,6 +771,7 @@ class StudioSession(QObject):
             origin,
             normal,
             keep_positive=keep_positive,
+            selected_candidate_points=selected_candidate_points,
         )
         summary = summarize_surface(result.surface)
         self._suspend_derived_state_for_geometry_change()
