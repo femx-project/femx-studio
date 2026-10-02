@@ -23,9 +23,6 @@ CASE_FORMAT = "femx-cfd-forward"
 CASE_VERSION = 3
 
 
-CfdCaseOptions = CfdSetup
-
-
 def is_cfd_job_directory(directory: str | Path) -> bool:
     """Return whether a directory contains a Studio-generated CFD job."""
 
@@ -233,7 +230,7 @@ def write_cfd_job(
     directory: str | Path,
     surface: SurfaceModel,
     mesh: GmshMeshSummary,
-    options: CfdCaseOptions,
+    options: CfdSetup,
     *,
     replace_existing: bool = False,
 ) -> CfdJobFiles:

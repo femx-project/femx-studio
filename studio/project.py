@@ -27,11 +27,9 @@ from studio.model import (
 
 PROJECT_EXTENSION = ".femxstudio"
 _FORMAT_NAME = "femx-studio-project"
-_FORMAT_VERSION = 7
-_SUPPORTED_FORMAT_VERSIONS = frozenset({1, 2, 3, 4, 5, 6, _FORMAT_VERSION})
+_FORMAT_VERSION = 8
 _MANIFEST_NAME = "manifest.json"
 _SURFACE_NAME = "surface.vtp"
-_SOURCE_SURFACE_NAME = "source_surface.vtp"
 
 
 class ProjectFormatError(ValueError):
@@ -143,16 +141,30 @@ class CfdResultReference:
 class ProjectData:
     """The persisted state needed to resume one editing session."""
 
-    surface: SurfaceModel
     source_path: Path | None
-    opening_sources: tuple[BoundarySource, ...]
     cfd_setup: CfdSetup
-    geometry_history: tuple[GeometryRevision, ...] = ()
-    active_geometry_revision_id: str | None = None
-    source_surface: SurfaceModel | None = None
-    surface_is_source: bool = False
+    geometry_history: tuple[GeometryRevision, ...]
+    active_geometry_revision_id: str
     volume_mesh: VolumeMeshReference | None = None
     cfd_result: CfdResultReference | None = None
+
+    @property
+    def active_geometry_revision(self) -> GeometryRevision:
+        """Return the revision selected when the project was saved."""
+
+        return next(
+            revision
+            for revision in self.geometry_history
+            if revision.revision_id == self.active_geometry_revision_id
+        )
+
+    @property
+    def surface(self) -> SurfaceModel:
+        return self.active_geometry_revision.surface
+
+    @property
+    def opening_sources(self) -> tuple[BoundarySource, ...]:
+        return self.active_geometry_revision.opening_sources
 
 
 def _stored_path(path: Path, project_path: Path) -> str:
@@ -173,56 +185,23 @@ def _resolved_path(value: object, project_path: Path, name: str) -> Path:
     return path.resolve()
 
 
-def _normalized_geometry_history(
-    surface: SurfaceModel,
-    opening_sources: tuple[BoundarySource, ...],
-    source_surface: SurfaceModel | None,
-    surface_is_source: bool,
-    geometry_history: tuple[GeometryRevision, ...] | None,
-    active_geometry_revision_id: str | None,
+def _validated_geometry_history(
+    geometry_history: tuple[GeometryRevision, ...],
+    active_geometry_revision_id: str,
 ) -> tuple[tuple[GeometryRevision, ...], str]:
-    """Return one valid linear history, including compatibility callers."""
+    """Validate the current linear Geometry history representation."""
 
-    if geometry_history:
-        revisions = tuple(geometry_history)
-        revision_ids = [revision.revision_id for revision in revisions]
-        if len(revision_ids) != len(set(revision_ids)):
-            raise ValueError("geometry revision IDs must be unique")
-        active_id = active_geometry_revision_id or revision_ids[-1]
-        if active_id not in revision_ids:
-            raise ValueError("active geometry revision is not present in history")
-        length_units = {revision.surface.length_unit for revision in revisions}
-        if length_units != {surface.length_unit}:
-            raise ValueError("all geometry revisions must use the current length unit")
-        return revisions, active_id
-
-    if source_surface is None:
-        revision = GeometryRevision(
-            revision_id="geometry-0000",
-            label="Source",
-            operation="source",
-            surface=surface,
-            opening_sources=opening_sources,
-        )
-        return (revision,), revision.revision_id
-
-    source_revision = GeometryRevision(
-        revision_id="geometry-0000",
-        label="Source",
-        operation="source",
-        surface=source_surface,
-        opening_sources=(opening_sources if surface_is_source else ()),
-    )
-    if surface_is_source:
-        return (source_revision,), source_revision.revision_id
-    current_revision = GeometryRevision(
-        revision_id="geometry-0001",
-        label="Current",
-        operation="legacy_current",
-        surface=surface,
-        opening_sources=opening_sources,
-    )
-    return (source_revision, current_revision), current_revision.revision_id
+    revisions = tuple(geometry_history)
+    if not revisions:
+        raise ValueError("geometry history must contain at least one revision")
+    revision_ids = [revision.revision_id for revision in revisions]
+    if len(revision_ids) != len(set(revision_ids)):
+        raise ValueError("geometry revision IDs must be unique")
+    if active_geometry_revision_id not in revision_ids:
+        raise ValueError("active geometry revision is not present in history")
+    if len({revision.surface.length_unit for revision in revisions}) != 1:
+        raise ValueError("all geometry revisions must use the same length unit")
+    return revisions, active_geometry_revision_id
 
 
 def _geometry_archive_names(
@@ -232,13 +211,9 @@ def _geometry_archive_names(
     """Assign stable internal VTP paths without trusting project-provided IDs."""
 
     names: dict[str, str] = {}
-    source_assigned = False
     for index, revision in enumerate(revisions):
         if revision.revision_id == active_revision_id:
             names[revision.revision_id] = _SURFACE_NAME
-        elif revision.operation == "source" and not source_assigned:
-            names[revision.revision_id] = _SOURCE_SURFACE_NAME
-            source_assigned = True
         else:
             names[revision.revision_id] = f"geometry_history/{index:04d}.vtp"
     return names
@@ -246,9 +221,7 @@ def _geometry_archive_names(
 
 def _manifest_for(
     project_path: Path,
-    surface: SurfaceModel,
     source_path: Path | None,
-    opening_sources: tuple[BoundarySource, ...],
     cfd_setup: CfdSetup,
     geometry_history: tuple[GeometryRevision, ...],
     active_geometry_revision_id: str,
@@ -256,12 +229,16 @@ def _manifest_for(
     volume_mesh: VolumeMeshReference | None,
     cfd_result: CfdResultReference | None,
 ) -> dict[str, object]:
+    active_surface = next(
+        revision.surface
+        for revision in geometry_history
+        if revision.revision_id == active_geometry_revision_id
+    )
     return {
         "format": _FORMAT_NAME,
         "version": _FORMAT_VERSION,
         "source_path": str(source_path) if source_path is not None else None,
-        "length_unit": surface.length_unit,
-        "boundaries": _boundary_records(surface),
+        "length_unit": active_surface.length_unit,
         "geometry_history": {
             "active_revision_id": active_geometry_revision_id,
             "revisions": [
@@ -278,7 +255,6 @@ def _manifest_for(
                 for revision in geometry_history
             ],
         },
-        "opening_sources": [source.value for source in opening_sources],
         "volume_mesh": _volume_mesh_manifest(volume_mesh, project_path),
         "cfd_result": _cfd_result_manifest(cfd_result, project_path),
         "cfd_setup": {
@@ -327,13 +303,12 @@ def _volume_mesh_manifest(
 ) -> dict[str, object] | None:
     if reference is None:
         return None
-    record: dict[str, object] = {
+    assert reference.geometry_revision_id is not None
+    return {
         "path": _stored_path(reference.path, project_path),
         "target_size": reference.target_size,
+        "geometry_revision_id": reference.geometry_revision_id,
     }
-    if reference.geometry_revision_id is not None:
-        record["geometry_revision_id"] = reference.geometry_revision_id
-    return record
 
 
 def _cfd_result_manifest(
@@ -342,8 +317,10 @@ def _cfd_result_manifest(
 ) -> dict[str, object] | None:
     if reference is None:
         return None
+    assert reference.geometry_revision_id is not None
     record: dict[str, object] = {
         "state": "complete",
+        "geometry_revision_id": reference.geometry_revision_id,
         "view": {
             "velocity_component": reference.view.velocity_component,
             "fixed_color_range": reference.view.fixed_color_range,
@@ -358,8 +335,6 @@ def _cfd_result_manifest(
             "slice_context_visible": reference.view.slice_context_visible,
         },
     }
-    if reference.geometry_revision_id is not None:
-        record["geometry_revision_id"] = reference.geometry_revision_id
     if reference.flow_path is not None:
         record.update(
             {
@@ -385,15 +360,11 @@ def _cfd_result_manifest(
 
 def save_project(
     path: str | Path,
-    surface: SurfaceModel,
-    source_path: Path | None,
-    opening_sources: tuple[BoundarySource, ...],
-    cfd_setup: CfdSetup | None = None,
     *,
-    source_surface: SurfaceModel | None = None,
-    surface_is_source: bool = False,
-    geometry_history: tuple[GeometryRevision, ...] | None = None,
-    active_geometry_revision_id: str | None = None,
+    source_path: Path | None,
+    cfd_setup: CfdSetup,
+    geometry_history: tuple[GeometryRevision, ...],
+    active_geometry_revision_id: str,
     volume_mesh: VolumeMeshReference | None = None,
     cfd_result: CfdResultReference | None = None,
 ) -> Path:
@@ -404,41 +375,32 @@ def save_project(
         raise FileNotFoundError(
             f"project directory does not exist: {destination.parent}"
         )
-    surface.validate()
-    revisions, active_revision_id = _normalized_geometry_history(
-        surface,
-        opening_sources,
-        source_surface,
-        surface_is_source,
+    revisions, active_revision_id = _validated_geometry_history(
         geometry_history,
         active_geometry_revision_id,
     )
     revisions_by_id = {revision.revision_id: revision for revision in revisions}
     if (
         volume_mesh is not None
-        and volume_mesh.geometry_revision_id is not None
         and volume_mesh.geometry_revision_id not in revisions_by_id
     ):
         raise ValueError("mesh geometry revision is not present in history")
     if (
         cfd_result is not None
-        and cfd_result.geometry_revision_id is not None
         and cfd_result.geometry_revision_id not in revisions_by_id
     ):
         raise ValueError("CFD geometry revision is not present in history")
     active_revision = revisions_by_id[active_revision_id]
     surface = active_revision.surface
-    opening_sources = active_revision.opening_sources
+    surface.validate()
     geometry_archive_names = _geometry_archive_names(
         revisions,
         active_revision_id,
     )
-    setup = (cfd_setup or CfdSetup()).for_boundary_ids(surface.boundaries)
+    setup = cfd_setup.for_boundary_ids(surface.boundaries)
     manifest = _manifest_for(
         destination,
-        surface,
         source_path,
-        opening_sources,
         setup,
         revisions,
         active_revision_id,
@@ -506,9 +468,11 @@ def _read_manifest(archive: zipfile.ZipFile) -> dict[str, object]:
         raise ProjectFormatError("project manifest must be a JSON object")
     if manifest.get("format") != _FORMAT_NAME:
         raise ProjectFormatError("file is not a femx-studio project")
-    if manifest.get("version") not in _SUPPORTED_FORMAT_VERSIONS:
+    if manifest.get("version") != _FORMAT_VERSION:
         raise ProjectFormatError(
-            f"unsupported project version: {manifest.get('version')!r}"
+            f"unsupported project version {manifest.get('version')!r}; "
+            f"this release requires version {_FORMAT_VERSION}. "
+            "Open the project with the Studio release that created it."
         )
     return manifest
 
@@ -524,13 +488,10 @@ def _read_boundaries(
         for record in records:
             if not isinstance(record, dict):
                 raise TypeError
-            source_value = record["source"]
-            if source_value == "wall":
-                source_value = BoundarySource.IMPORTED_SURFACE.value
             boundary = Boundary(
                 boundary_id=record["boundary_id"],
                 name=record["name"],
-                source=BoundarySource(source_value),
+                source=BoundarySource(record["source"]),
                 color=tuple(record["color"]),
             )
             if boundary.boundary_id in boundaries:
@@ -541,15 +502,6 @@ def _read_boundaries(
     return boundaries
 
 
-def _read_opening_sources(
-    manifest: dict[str, object],
-) -> tuple[BoundarySource, ...]:
-    return _read_boundary_sources(
-        manifest.get("opening_sources"),
-        "project opening",
-    )
-
-
 def _read_boundary_sources(
     records: object,
     label: str,
@@ -558,38 +510,11 @@ def _read_boundary_sources(
         raise ProjectFormatError(f"{label} metadata is invalid")
     try:
         return tuple(BoundarySource(record) for record in records)
-    except ValueError as error:
+    except (TypeError, ValueError) as error:
         raise ProjectFormatError(f"{label} metadata is invalid") from error
 
 
-def _legacy_cfd_setup(manifest: dict[str, object]) -> CfdSetup:
-    records = manifest.get("boundaries")
-    if not isinstance(records, list):
-        raise ProjectFormatError("project contains no boundary metadata")
-    kind_mapping = {
-        "inlet": CfdBoundaryConditionKind.VELOCITY_INLET,
-        "outlet": CfdBoundaryConditionKind.PRESSURE,
-        "wall": CfdBoundaryConditionKind.NO_SLIP,
-        "other": CfdBoundaryConditionKind.UNASSIGNED,
-    }
-    try:
-        conditions = tuple(
-            CfdBoundaryCondition(
-                boundary_id=record["boundary_id"],
-                kind=kind_mapping[record.get("kind", "other")],
-                value=(0.2 if record.get("kind") == "inlet" else 0.0),
-            )
-            for record in records
-            if isinstance(record, dict)
-        )
-        return CfdSetup(boundary_conditions=conditions)
-    except (KeyError, TypeError, ValueError) as error:
-        raise ProjectFormatError("legacy CFD settings are invalid") from error
-
-
 def _read_cfd_setup(manifest: dict[str, object]) -> CfdSetup:
-    if manifest.get("version") == 1:
-        return _legacy_cfd_setup(manifest)
     record = manifest.get("cfd_setup")
     if not isinstance(record, dict):
         raise ProjectFormatError("project CFD settings are missing or invalid")
@@ -597,49 +522,36 @@ def _read_cfd_setup(manifest: dict[str, object]) -> CfdSetup:
     if not isinstance(condition_records, list):
         raise ProjectFormatError("project CFD boundary conditions are invalid")
 
-    def solver_options(key: str, fallback) -> str | tuple[SolverOption, ...]:
-        values = record.get(key, fallback)
-        if isinstance(values, str):
-            return values
-        if isinstance(values, tuple) and all(
-            isinstance(option, SolverOption) for option in values
-        ):
-            return values
+    def solver_options(key: str) -> tuple[SolverOption, ...]:
+        values = record.get(key)
         if not isinstance(values, list):
             raise TypeError
-        return tuple(
-            SolverOption(option["name"], option.get("value", ""))
-            for option in values
-            if isinstance(option, dict)
-        )
+        options: list[SolverOption] = []
+        for option in values:
+            if not isinstance(option, dict):
+                raise TypeError
+            options.append(SolverOption(option["name"], option["value"]))
+        return tuple(options)
 
     try:
         conditions = tuple(
             CfdBoundaryCondition(
                 boundary_id=condition["boundary_id"],
                 kind=CfdBoundaryConditionKind(condition["kind"]),
-                value=condition.get("value", 0.0),
-                profile=condition.get("profile", "poisson"),
+                value=condition["value"],
+                profile=condition["profile"],
             )
             for condition in condition_records
-            if isinstance(condition, dict)
         )
-        defaults = CfdSetup()
         return CfdSetup(
             density=float(record["density"]),
             dynamic_viscosity=float(record["dynamic_viscosity"]),
             time_step=float(record["time_step"]),
             end_time=float(record["end_time"]),
             solver_backend=str(record["solver_backend"]),
-            mpi_processes=record.get("mpi_processes", 1),
-            petsc_options=solver_options(
-                "petsc_options",
-                defaults.petsc_options,
-            ),
-            resolve_options=solver_options(
-                "resolve_options",
-                defaults.resolve_options,
-            ),
+            mpi_processes=record["mpi_processes"],
+            petsc_options=solver_options("petsc_options"),
+            resolve_options=solver_options("resolve_options"),
             boundary_conditions=conditions,
         )
     except (KeyError, TypeError, ValueError) as error:
@@ -651,7 +563,7 @@ def _read_volume_mesh(
     project_path: Path,
 ) -> VolumeMeshReference | None:
     record = manifest.get("volume_mesh")
-    if record is None or manifest.get("version") in {1, 2, 3}:
+    if record is None:
         return None
     if not isinstance(record, dict):
         raise ProjectFormatError("project volume-mesh metadata is invalid")
@@ -660,13 +572,9 @@ def _read_volume_mesh(
         return VolumeMeshReference(
             path=_resolved_path(record.get("path"), project_path, "volume mesh"),
             target_size=(float(target_size) if target_size is not None else None),
-            geometry_revision_id=(
-                str(record["geometry_revision_id"])
-                if record.get("geometry_revision_id") is not None
-                else None
-            ),
+            geometry_revision_id=str(record["geometry_revision_id"]),
         )
-    except (TypeError, ValueError) as error:
+    except (KeyError, TypeError, ValueError) as error:
         raise ProjectFormatError("project volume-mesh metadata is invalid") from error
 
 
@@ -675,7 +583,7 @@ def _read_cfd_result(
     project_path: Path,
 ) -> CfdResultReference | None:
     record = manifest.get("cfd_result")
-    if record is None or manifest.get("version") in {1, 2, 3}:
+    if record is None:
         return None
     if not isinstance(record, dict) or record.get("state") != "complete":
         raise ProjectFormatError("project CFD-result metadata is invalid")
@@ -683,7 +591,7 @@ def _read_cfd_result(
     if not isinstance(view, dict):
         raise ProjectFormatError("project CFD-result view metadata is invalid")
     try:
-        source = record.get("source", "job")
+        source = record["source"]
         if source == "xdmf":
             job_directory = None
             result_directory = None
@@ -710,30 +618,26 @@ def _read_cfd_result(
             job_directory=job_directory,
             result_directory=result_directory,
             view=CfdResultViewState(
-                velocity_component=str(view.get("velocity_component", "magnitude")),
-                fixed_color_range=bool(view.get("fixed_color_range", False)),
-                color_range_minimum=float(view.get("color_range_minimum", 0.0)),
-                color_range_maximum=float(view.get("color_range_maximum", 1.0)),
+                velocity_component=str(view["velocity_component"]),
+                fixed_color_range=bool(view["fixed_color_range"]),
+                color_range_minimum=float(view["color_range_minimum"]),
+                color_range_maximum=float(view["color_range_maximum"]),
                 time_step_index=(
                     int(view["time_step_index"])
-                    if view.get("time_step_index") is not None
+                    if view["time_step_index"] is not None
                     else None
                 ),
-                slice_visible=bool(view.get("slice_visible", False)),
-                slice_axis=str(view.get("slice_axis", "x")),
-                slice_position=float(view.get("slice_position", 0.5)),
-                slice_smoothing=bool(view.get("slice_smoothing", True)),
-                slice_widget_visible=bool(view.get("slice_widget_visible", True)),
-                slice_context_visible=bool(view.get("slice_context_visible", True)),
+                slice_visible=bool(view["slice_visible"]),
+                slice_axis=str(view["slice_axis"]),
+                slice_position=float(view["slice_position"]),
+                slice_smoothing=bool(view["slice_smoothing"]),
+                slice_widget_visible=bool(view["slice_widget_visible"]),
+                slice_context_visible=bool(view["slice_context_visible"]),
             ),
             flow_path=flow_path,
-            geometry_revision_id=(
-                str(record["geometry_revision_id"])
-                if record.get("geometry_revision_id") is not None
-                else None
-            ),
+            geometry_revision_id=str(record["geometry_revision_id"]),
         )
-    except (TypeError, ValueError) as error:
+    except (KeyError, TypeError, ValueError) as error:
         raise ProjectFormatError("project CFD-result metadata is invalid") from error
 
 
@@ -845,145 +749,42 @@ def load_project(path: str | Path) -> ProjectData:
                 prefix="femx-studio-project-"
             ) as directory:
                 extraction_directory = Path(directory)
-                if manifest.get("version") == _FORMAT_VERSION:
-                    geometry_history, active_revision_id = _read_geometry_history(
-                        manifest,
-                        archive,
-                        extraction_directory,
-                        length_unit,
-                    )
-                    poly_data = None
-                    source_record = None
-                    source_poly_data = None
-                else:
-                    geometry_history = ()
-                    active_revision_id = None
-                    poly_data = _read_archived_poly_data(
-                        archive,
-                        _SURFACE_NAME,
-                        extraction_directory,
-                        "project surface",
-                    )
-                    source_record = manifest.get("source_surface")
-                    source_poly_data = (
-                        _read_archived_poly_data(
-                            archive,
-                            _SOURCE_SURFACE_NAME,
-                            extraction_directory,
-                            "project source surface",
-                        )
-                        if source_record is not None
-                        else None
-                    )
+                geometry_history, active_revision_id = _read_geometry_history(
+                    manifest,
+                    archive,
+                    extraction_directory,
+                    length_unit,
+                )
     except (OSError, zipfile.BadZipFile) as error:
         raise ProjectFormatError("could not read the project archive") from error
 
     source_value = manifest.get("source_path")
     if source_value is not None and not isinstance(source_value, str):
         raise ProjectFormatError("project source path is invalid")
-    if geometry_history:
-        assert active_revision_id is not None
-        active_revision = next(
-            revision
-            for revision in geometry_history
-            if revision.revision_id == active_revision_id
-        )
-        surface = active_revision.surface
-        opening_sources = active_revision.opening_sources
-        source_revision = next(
-            (
-                revision
-                for revision in geometry_history
-                if revision.operation == "source"
-            ),
-            None,
-        )
-        source_surface = (
-            source_revision.surface if source_revision is not None else None
-        )
-        surface_is_source = (
-            source_revision is not None
-            and source_revision.revision_id == active_revision_id
-        )
-    else:
-        assert poly_data is not None
-        try:
-            surface = SurfaceModel(
-                poly_data=poly_data,
-                boundaries=_read_boundaries(manifest.get("boundaries")),
-                length_unit=length_unit,
-            )
-        except ValueError as error:
-            raise ProjectFormatError("project surface data is invalid") from error
-        opening_sources = _read_opening_sources(manifest)
-        source_surface = None
-        surface_is_source = False
-        if source_record is not None:
-            if not isinstance(source_record, dict) or source_poly_data is None:
-                raise ProjectFormatError("project source-surface metadata is invalid")
-            is_current = source_record.get("is_current")
-            if not isinstance(is_current, bool):
-                raise ProjectFormatError("project source-surface state is invalid")
-            try:
-                source_surface = SurfaceModel(
-                    poly_data=source_poly_data,
-                    boundaries=_read_boundaries(
-                        source_record.get("boundaries"),
-                        "project source surface",
-                    ),
-                    length_unit=length_unit,
-                )
-            except ValueError as error:
-                raise ProjectFormatError(
-                    "project source-surface data is invalid"
-                ) from error
-            surface_is_source = is_current
-
-        if source_surface is None:
-            current_revision = GeometryRevision(
-                revision_id="geometry-0000",
-                label="Current",
-                operation="legacy_current",
-                surface=surface,
-                opening_sources=opening_sources,
-            )
-            geometry_history = (current_revision,)
-            active_revision_id = current_revision.revision_id
-        else:
-            geometry_history, active_revision_id = _normalized_geometry_history(
-                surface,
-                opening_sources,
-                source_surface,
-                surface_is_source,
-                None,
-                None,
-            )
-            source_surface = geometry_history[0].surface
-            surface_is_source = active_revision_id == geometry_history[0].revision_id
+    active_revision = next(
+        revision
+        for revision in geometry_history
+        if revision.revision_id == active_revision_id
+    )
+    surface = active_revision.surface
     volume_mesh = _read_volume_mesh(manifest, project_path)
     cfd_result = _read_cfd_result(manifest, project_path)
     revision_ids = {revision.revision_id for revision in geometry_history}
     if (
         volume_mesh is not None
-        and volume_mesh.geometry_revision_id is not None
         and volume_mesh.geometry_revision_id not in revision_ids
     ):
         raise ProjectFormatError("mesh geometry revision is missing")
     if (
         cfd_result is not None
-        and cfd_result.geometry_revision_id is not None
         and cfd_result.geometry_revision_id not in revision_ids
     ):
         raise ProjectFormatError("CFD geometry revision is missing")
     return ProjectData(
-        surface=surface,
         source_path=Path(source_value) if source_value is not None else None,
-        opening_sources=opening_sources,
         cfd_setup=_read_cfd_setup(manifest).for_boundary_ids(surface.boundaries),
         geometry_history=geometry_history,
         active_geometry_revision_id=active_revision_id,
-        source_surface=source_surface,
-        surface_is_source=surface_is_source,
         volume_mesh=volume_mesh,
         cfd_result=cfd_result,
     )

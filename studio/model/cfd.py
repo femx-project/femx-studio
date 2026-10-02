@@ -6,7 +6,7 @@ import math
 import shlex
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Iterable, Mapping
+from typing import Iterable
 
 import numpy as np
 
@@ -48,39 +48,12 @@ class SolverOption:
         object.__setattr__(self, "value", str(self.value).strip())
 
 
-def _options_from_arguments(arguments: str) -> tuple[SolverOption, ...]:
-    """Convert the legacy PETSc argument line into editable option rows."""
+def _solver_options(values: Iterable[SolverOption]) -> tuple[SolverOption, ...]:
+    """Validate the current structured solver-option representation."""
 
-    tokens = shlex.split(arguments)
-    options: list[SolverOption] = []
-    index = 0
-    while index < len(tokens):
-        name = tokens[index]
-        if not name.startswith("-"):
-            raise ValueError("PETSc options must start with an option name")
-        value = ""
-        if index + 1 < len(tokens) and not tokens[index + 1].startswith("-"):
-            index += 1
-            value = tokens[index]
-        options.append(SolverOption(name, value))
-        index += 1
-    return tuple(options)
-
-
-def coerce_solver_options(
-    values: str | Mapping[str, object] | Iterable[SolverOption | tuple[str, object]],
-) -> tuple[SolverOption, ...]:
-    """Normalize persisted, legacy, and GUI-owned solver options."""
-
-    if isinstance(values, str):
-        return _options_from_arguments(values)
-    records = values.items() if isinstance(values, Mapping) else values
-    options = tuple(
-        record
-        if isinstance(record, SolverOption)
-        else SolverOption(record[0], str(record[1]))
-        for record in records
-    )
+    options = tuple(values)
+    if not all(isinstance(option, SolverOption) for option in options):
+        raise TypeError("solver options must contain SolverOption values")
     return options
 
 
@@ -166,12 +139,12 @@ class CfdSetup:
         object.__setattr__(
             self,
             "petsc_options",
-            coerce_solver_options(self.petsc_options),
+            _solver_options(self.petsc_options),
         )
         object.__setattr__(
             self,
             "resolve_options",
-            coerce_solver_options(self.resolve_options),
+            _solver_options(self.resolve_options),
         )
         conditions = tuple(self.boundary_conditions)
         ids = [condition.boundary_id for condition in conditions]

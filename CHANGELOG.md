@@ -12,6 +12,14 @@ All notable changes to femx-studio are documented in this file.
 - Added hover-highlighted, selectable plane-cut intersection contours so a cut
   can be limited to chosen vessel branches while unselected intersections
   remain connected.
+- Simplified the pre-1.0 project format to current Geometry history only. Studio
+  now rejects older project formats instead of carrying development migrations.
+- Removed unused compatibility aliases for surface loading, source activation,
+  themes, CFD setup types, and legacy solver-option representations.
+- Changed the default application and 3D-view theme from dark to light while
+  preserving each user's saved theme selection.
+- Fixed Qt/VTK shutdown so closing Studio releases render resources and GUI
+  tests do not progressively slow down in the same process.
 
 ## v0.2.4
 

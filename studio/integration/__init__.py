@@ -1,7 +1,6 @@
 """External solver integration without importing solver runtimes."""
 
 from .cfd_case import (
-    CfdCaseOptions,
     CfdJobFiles,
     build_forward_case,
     is_cfd_job_directory,
@@ -24,7 +23,6 @@ from .cfd_runtime import (
 )
 
 __all__ = [
-    "CfdCaseOptions",
     "CfdCommand",
     "CfdFlowSeries",
     "CfdJob",

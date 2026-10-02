@@ -149,8 +149,6 @@ class StudioSession(QObject):
         self.project_path: Path | None = None
         self.is_dirty = False
         self.surface: SurfaceModel | None = None
-        self.source_surface: SurfaceModel | None = None
-        self.surface_is_source = False
         self.geometry_history: tuple[GeometryRevision, ...] = ()
         self.active_geometry_revision_id: str | None = None
         self._next_geometry_revision_number = 0
@@ -163,10 +161,6 @@ class StudioSession(QObject):
         self.cfd_result: CfdResultReference | None = None
         self.openings: tuple[OpeningLoop, ...] = ()
         self._opening_sources: tuple[BoundarySource, ...] = ()
-
-    @property
-    def can_revert_to_source(self) -> bool:
-        return bool(self.source_surface is not None and not self.surface_is_source)
 
     @property
     def can_undo_plane_cut(self) -> bool:
@@ -258,8 +252,6 @@ class StudioSession(QObject):
             self.source_path = None
             self.project_path = None
             self.surface = None
-            self.source_surface = None
-            self.surface_is_source = False
             self.geometry_history = ()
             self.active_geometry_revision_id = None
             self._next_geometry_revision_number = 0
@@ -306,7 +298,6 @@ class StudioSession(QObject):
         self.geometry_history = retained
         self.active_geometry_revision_id = active.revision_id
         self.surface = surface
-        self._set_surface_is_source(active.operation == "source")
         self.summary = summary
         self.validation = validation
         self.openings = openings
@@ -366,9 +357,6 @@ class StudioSession(QObject):
         )
         return removed_ids
 
-    def _set_surface_is_source(self, is_source: bool) -> None:
-        self.surface_is_source = bool(is_source and self.source_surface is not None)
-
     def _next_geometry_revision_id(self) -> str:
         revision_id = f"geometry-{self._next_geometry_revision_number:04d}"
         self._next_geometry_revision_number += 1
@@ -424,7 +412,6 @@ class StudioSession(QObject):
         )
         self.geometry_history = (*self.geometry_history, revision)
         self.active_geometry_revision_id = revision.revision_id
-        self._set_surface_is_source(False)
         self.geometry_history_changed.emit(
             self.geometry_history,
             revision.revision_id,
@@ -450,8 +437,6 @@ class StudioSession(QObject):
         revisions = list(self.geometry_history)
         revisions[active_index] = updated
         self.geometry_history = tuple(revisions)
-        if current.operation == "source":
-            self.source_surface = surface
         self.geometry_history_changed.emit(
             self.geometry_history,
             updated.revision_id,
@@ -567,8 +552,6 @@ class StudioSession(QObject):
 
         self.source_path = source_path
         self.project_path = None
-        self.source_surface = surface
-        self.surface_is_source = True
         self.geometry_history = (source_revision,)
         self.active_geometry_revision_id = source_revision.revision_id
         self._next_geometry_revision_number = 1
@@ -617,11 +600,6 @@ class StudioSession(QObject):
             )
         return surface
 
-    def load_stl(self, path: str | Path, length_unit: str = "m") -> SurfaceModel:
-        """Backward-compatible alias for :meth:`load_surface`."""
-
-        return self.load_surface(path, length_unit)
-
     def set_length_unit(self, length_unit: str) -> SurfaceModel:
         """Reinterpret the current coordinates without resetting edited state."""
 
@@ -645,16 +623,9 @@ class StudioSession(QObject):
             for revision in converted_history
             if revision.revision_id == self.active_geometry_revision_id
         )
-        source_surface = (
-            converted_history[0].surface
-            if self.source_surface is not None
-            and converted_history[0].operation == "source"
-            else None
-        )
         surface = active_revision.surface
         summary = summarize_surface(surface)
         self.geometry_history = converted_history
-        self.source_surface = source_surface
         self.surface = surface
         self.summary = summary
         self._invalidate_derived_state(clear_mesh=False)
@@ -687,7 +658,6 @@ class StudioSession(QObject):
 
         self.active_geometry_revision_id = revision.revision_id
         self.surface = surface
-        self._set_surface_is_source(revision.operation == "source")
         self._reconcile_cfd_setup(surface)
         self.summary = summary
         self.validation = validation
@@ -722,21 +692,6 @@ class StudioSession(QObject):
         self._set_dirty(True)
         self.status_message.emit(f"Activated geometry history entry: {revision.label}")
         return surface
-
-    def revert_to_source(self) -> SurfaceModel:
-        """Activate the imported source while retaining later history entries."""
-
-        source_revision = next(
-            (
-                revision
-                for revision in self.geometry_history
-                if revision.operation == "source"
-            ),
-            None,
-        )
-        if source_revision is None:
-            raise RuntimeError("this project does not contain an archived source")
-        return self.activate_geometry_revision(source_revision.revision_id)
 
     def apply_plane_cut(
         self,
@@ -833,11 +788,6 @@ class StudioSession(QObject):
         surface = self.activate_geometry_revision(target.revision_id)
         self.status_message.emit("Undid the last plane cut")
         return surface
-
-    def load_ply(self, path: str | Path, length_unit: str = "m") -> SurfaceModel:
-        """Load a PLY through the generic surface-import path."""
-
-        return self.load_surface(path, length_unit)
 
     def detect_openings(self) -> tuple[OpeningLoop, ...]:
         """Find every closed boundary loop on the current surface."""
@@ -1018,7 +968,6 @@ class StudioSession(QObject):
             surface,
             self._opening_sources_for_project(),
         )
-        self._set_surface_is_source(self.active_geometry_revision_index == 0)
         self.boundaries_changed.emit(surface)
         self._emit_geometry_undo_availability()
         self._set_dirty(True)
@@ -1044,12 +993,8 @@ class StudioSession(QObject):
             raise RuntimeError("load a surface before saving a project")
         project_path = _save_project(
             path,
-            self.surface,
-            self.source_path,
-            self._opening_sources_for_project(),
-            self.cfd_setup,
-            source_surface=self.source_surface,
-            surface_is_source=self.surface_is_source,
+            source_path=self.source_path,
+            cfd_setup=self.cfd_setup,
             geometry_history=self.geometry_history,
             active_geometry_revision_id=self.active_geometry_revision_id,
             volume_mesh=self.volume_mesh_reference,
@@ -1077,54 +1022,15 @@ class StudioSession(QObject):
 
         geometry_history = project.geometry_history
         active_revision_id = project.active_geometry_revision_id
-        if not geometry_history or active_revision_id is None:
-            raise ValueError("project contains no geometry history")
-        normalized_history: list[GeometryRevision] = []
         for revision in geometry_history:
             revision_openings = detect_openings(revision.surface)
-            opening_sources = revision.opening_sources
-            if len(revision_openings) != len(opening_sources):
-                if (
-                    revision.operation in {"source", "legacy_current"}
-                    and not opening_sources
-                ):
-                    opening_sources = (BoundarySource.ORIGINAL_OPENING,) * len(
-                        revision_openings
-                    )
-                else:
-                    raise ValueError(
-                        f"project Geometry history entry '{revision.label}' "
-                        "has invalid opening metadata"
-                    )
-            normalized_history.append(
-                GeometryRevision(
-                    revision_id=revision.revision_id,
-                    label=revision.label,
-                    operation=revision.operation,
-                    surface=revision.surface,
-                    opening_sources=opening_sources,
+            if len(revision_openings) != len(revision.opening_sources):
+                raise ValueError(
+                    f"project Geometry history entry '{revision.label}' "
+                    "has invalid opening metadata"
                 )
-            )
-        geometry_history = tuple(normalized_history)
         volume_mesh_reference = project.volume_mesh
-        if (
-            volume_mesh_reference is not None
-            and volume_mesh_reference.geometry_revision_id is None
-        ):
-            volume_mesh_reference = VolumeMeshReference(
-                volume_mesh_reference.path,
-                volume_mesh_reference.target_size,
-                active_revision_id,
-            )
         cfd_result = project.cfd_result
-        if cfd_result is not None and cfd_result.geometry_revision_id is None:
-            cfd_result = CfdResultReference(
-                job_directory=cfd_result.job_directory,
-                result_directory=cfd_result.result_directory,
-                view=cfd_result.view,
-                flow_path=cfd_result.flow_path,
-                geometry_revision_id=active_revision_id,
-            )
 
         restored_mesh: GmshMeshSummary | None = None
         mesh_warning: str | None = None
@@ -1157,8 +1063,6 @@ class StudioSession(QObject):
 
         self.source_path = project.source_path
         self.project_path = project_path
-        self.source_surface = project.source_surface
-        self.surface_is_source = project.surface_is_source
         self.geometry_history = geometry_history
         self.active_geometry_revision_id = active_revision_id
         numeric_ids = [

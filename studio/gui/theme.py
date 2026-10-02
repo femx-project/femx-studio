@@ -757,7 +757,7 @@ class StudioTheme(StrEnum):
     LIGHT = "light"
 
 
-DEFAULT_THEME = StudioTheme.DARK
+DEFAULT_THEME = StudioTheme.LIGHT
 
 THEME_LABELS = {
     StudioTheme.DARK: "Dark",
@@ -1122,13 +1122,3 @@ def apply_theme(application: QApplication, theme: StudioTheme | str) -> StudioTh
     application.setPalette(palette)
     application.setStyleSheet(style_sheet_for(selected_theme))
     return selected_theme
-
-
-def apply_dark_theme(application: QApplication) -> None:
-    """Apply the default dark theme for backward compatibility."""
-
-    apply_theme(application, StudioTheme.DARK)
-
-
-DARK_STYLE_SHEET = style_sheet_for(StudioTheme.DARK)
-LIGHT_STYLE_SHEET = style_sheet_for(StudioTheme.LIGHT)

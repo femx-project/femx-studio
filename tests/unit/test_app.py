@@ -57,4 +57,4 @@ def test_explicit_qt_platform_is_preserved(monkeypatch) -> None:
 
 def test_saved_theme_is_loaded_with_invalid_values_falling_back() -> None:
     assert _load_theme(_FakeSettings("light")) is StudioTheme.LIGHT
-    assert _load_theme(_FakeSettings("removed-theme")) is StudioTheme.DARK
+    assert _load_theme(_FakeSettings("removed-theme")) is StudioTheme.LIGHT
