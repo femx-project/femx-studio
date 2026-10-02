@@ -2,6 +2,17 @@
 
 All notable changes to femx-studio are documented in this file.
 
+## Unreleased
+
+- Added independent project-tree workspaces so multiple geometries or projects
+  can remain open and be switched without discarding their editing state.
+- Added multi-file geometry import and workspace closing from the project tree.
+- Added simultaneous rendering for checked geometry layers across workspaces
+  and per-workspace surface opacity controls retained while switching.
+- Added hover-highlighted, selectable plane-cut intersection contours so a cut
+  can be limited to chosen vessel branches while unselected intersections
+  remain connected.
+
 ## v0.2.4
 
 - Updated the tested femx-cfd runtime to v0.6.2.

@@ -8,6 +8,7 @@ from PySide6.QtCore import QPoint, QSize, Qt
 from PySide6.QtGui import QCursor, QGuiApplication, QKeySequence, QPalette
 from PySide6.QtTest import QSignalSpy
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QFileDialog,
     QFileIconProvider,
     QListView,
@@ -34,10 +35,17 @@ from studio.project import CfdResultViewState
 from tests.helpers import capped_cylinder_surface, open_cylinder_surface
 
 
-def _write_stl(path: Path) -> None:
+def _write_stl(path: Path, *, x_offset: float = 0.0) -> None:
+    surface = capped_cylinder_surface(resolution=12)
+    if x_offset:
+        points = surface.poly_data.GetPoints()
+        for point_id in range(points.GetNumberOfPoints()):
+            x, y, z = points.GetPoint(point_id)
+            points.SetPoint(point_id, x + x_offset, y, z)
+        points.Modified()
     writer = vtkSTLWriter()
     writer.SetFileName(str(path))
-    writer.SetInputData(capped_cylinder_surface(resolution=12).poly_data)
+    writer.SetInputData(surface.poly_data)
     writer.SetFileTypeToASCII()
     assert writer.Write() == 1
 
@@ -155,6 +163,193 @@ def test_main_window_loads_stl_and_updates_workflow_panels(
         for index in range(window.boundaries_item.childCount())
     ] == ["boundary_1"]
     assert "Loaded vessel.stl" in window.activity_log.toPlainText()
+
+
+def test_main_window_imports_multiple_surfaces_as_independent_workspaces(
+    qtbot,
+    tmp_path: Path,
+) -> None:
+    first_path = tmp_path / "first.stl"
+    second_path = tmp_path / "second.stl"
+    _write_stl(first_path)
+    _write_stl(second_path)
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    assert window.load_surfaces([str(first_path), str(second_path)], "mm") == 2
+
+    assert window.project_tree.topLevelItemCount() == 2
+    first_workspace, second_workspace = window._workspaces
+    assert first_workspace.root_item.text(0) == "first"
+    assert second_workspace.root_item.text(0) == "second"
+    assert first_workspace.session.source_path == first_path.resolve()
+    assert second_workspace.session.source_path == second_path.resolve()
+    assert window.session is second_workspace.session
+    assert window.vtk_view.surface is second_workspace.session.surface
+
+    window.project_tree.setCurrentItem(first_workspace.geometry_item)
+
+    assert window.session is first_workspace.session
+    assert window.project_root_item is first_workspace.root_item
+    assert window.vtk_view.surface is first_workspace.session.surface
+    assert window.import_panel.path_edit.text() == str(first_path.resolve())
+
+    assert window.update_boundary(1, "first_wall")
+    window.project_tree.setCurrentItem(second_workspace.geometry_item)
+    assert window.session is second_workspace.session
+    assert window.session.surface is not None
+    assert window.session.surface.boundaries[1].name == "boundary_1"
+
+
+def test_selected_workspaces_are_overlaid_with_adjustable_opacity(
+    qtbot,
+    tmp_path: Path,
+) -> None:
+    first_path = tmp_path / "first.stl"
+    second_path = tmp_path / "second.stl"
+    _write_stl(first_path)
+    _write_stl(second_path, x_offset=4.0)
+    window = MainWindow()
+    qtbot.addWidget(window)
+    assert window.load_surfaces([str(first_path), str(second_path)]) == 2
+    first_workspace, second_workspace = window._workspaces
+    assert (
+        window.project_tree.selectionMode()
+        == QAbstractItemView.SelectionMode.ExtendedSelection
+    )
+
+    first_revision_id = first_workspace.session.active_geometry_revision_id
+    second_revision_id = second_workspace.session.active_geometry_revision_id
+    assert first_revision_id is not None
+    assert second_revision_id is not None
+    first_layer_id = f"{first_workspace.workspace_id}:{first_revision_id}"
+    second_layer_id = f"{second_workspace.workspace_id}:{second_revision_id}"
+
+    assert tuple(window.vtk_view.workspace_overlay_actors) == (first_layer_id,)
+    overlay = window.vtk_view.workspace_overlay_actors[first_layer_id]
+    assert overlay.GetVisibility()
+    assert overlay.GetBounds() == pytest.approx((-1.0, 1.0, -1.0, 1.0, 0.0, 2.0))
+    assert window.vtk_view.actor.GetBounds() == pytest.approx(
+        (3.0, 5.0, -1.0, 1.0, 0.0, 2.0)
+    )
+
+    first_item = first_workspace.geometry_tree_items[first_revision_id]
+    first_item.setCheckState(0, Qt.CheckState.Unchecked)
+    assert window.vtk_view.workspace_overlay_actors == {}
+    first_item.setCheckState(0, Qt.CheckState.Checked)
+    assert tuple(window.vtk_view.workspace_overlay_actors) == (first_layer_id,)
+
+    first_workspace.root_item.setSelected(True)
+
+    assert window._selected_workspaces() == (first_workspace, second_workspace)
+    assert tuple(window.vtk_view.workspace_overlay_actors) == (first_layer_id,)
+    overlay = window.vtk_view.workspace_overlay_actors[first_layer_id]
+    assert overlay.GetVisibility()
+    assert overlay.GetProperty().GetOpacity() == pytest.approx(1.0)
+
+    window.mesh_display_panel.surface_opacity_spin.setValue(35)
+
+    assert first_workspace.surface_opacity == pytest.approx(0.35)
+    assert second_workspace.surface_opacity == pytest.approx(0.35)
+    overlay = window.vtk_view.workspace_overlay_actors[first_layer_id]
+    assert overlay.GetProperty().GetOpacity() == pytest.approx(0.35)
+    assert window.vtk_view.actor.GetProperty().GetOpacity() == pytest.approx(0.35)
+    assert window.mesh_display_panel.surface_opacity_spin.value() == 35
+
+    first_workspace.root_item.setSelected(False)
+    assert tuple(window.vtk_view.workspace_overlay_actors) == (first_layer_id,)
+
+    window.project_tree.setCurrentItem(first_workspace.geometry_item)
+    assert tuple(window.vtk_view.workspace_overlay_actors) == (second_layer_id,)
+    window.mesh_display_panel.surface_opacity_spin.setValue(65)
+    assert first_workspace.surface_opacity == pytest.approx(0.65)
+    assert second_workspace.surface_opacity == pytest.approx(0.35)
+    window.project_tree.setCurrentItem(second_workspace.geometry_item)
+    assert window.mesh_display_panel.surface_opacity_spin.value() == 35
+    assert window.vtk_view.actor.GetProperty().GetOpacity() == pytest.approx(0.35)
+
+
+def test_failed_additional_import_keeps_existing_workspace(
+    qtbot,
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    source_path = tmp_path / "vessel.stl"
+    _write_stl(source_path)
+    window = MainWindow()
+    qtbot.addWidget(window)
+    assert window.load_surface(str(source_path))
+    original_session = window.session
+    monkeypatch.setattr(QMessageBox, "critical", lambda *_args, **_kwargs: None)
+
+    assert not window.load_surface(str(tmp_path / "missing.stl"))
+
+    assert window.project_tree.topLevelItemCount() == 1
+    assert window.session is original_session
+    assert window.session.surface is not None
+    assert window.project_root_item.text(0) == "vessel"
+
+
+def test_workspace_can_be_closed_without_affecting_other_geometry(
+    qtbot,
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    first_path = tmp_path / "first.stl"
+    second_path = tmp_path / "second.stl"
+    _write_stl(first_path)
+    _write_stl(second_path)
+    window = MainWindow()
+    qtbot.addWidget(window)
+    assert window.load_surfaces([str(first_path), str(second_path)]) == 2
+    first_workspace, second_workspace = window._workspaces
+    monkeypatch.setattr(
+        QMessageBox,
+        "warning",
+        lambda *_args, **_kwargs: QMessageBox.StandardButton.Discard,
+    )
+
+    assert window.close_workspace(first_workspace)
+
+    assert window.project_tree.topLevelItemCount() == 1
+    assert window.project_tree.topLevelItem(0) is second_workspace.root_item
+    assert window.session is second_workspace.session
+    assert window.session.surface is not None
+    assert window.session.source_path == second_path.resolve()
+
+
+def test_workspace_switch_restores_its_cfd_result(
+    qtbot,
+    tmp_path: Path,
+) -> None:
+    first_path = tmp_path / "first.stl"
+    second_path = tmp_path / "second.stl"
+    result_directory = tmp_path / "results"
+    _write_stl(first_path)
+    _write_stl(second_path)
+    _write_valid_cfd_result(result_directory)
+    window = MainWindow()
+    qtbot.addWidget(window)
+    assert window.load_surface(str(first_path))
+    first_workspace = window._active_workspace
+    assert first_workspace is not None
+    assert window.open_cfd_flow_result(result_directory / "flow.xdmf")
+    assert window.vtk_view.flow_data is not None
+    assert window.cfd_result_item is not None
+    window.cfd_result_item.setCheckState(0, Qt.CheckState.Unchecked)
+    assert not window.vtk_view.flow_actor.GetVisibility()
+    assert window.load_surface(str(second_path))
+    assert window.vtk_view.flow_data is None
+
+    window.project_tree.setCurrentItem(first_workspace.geometry_item)
+
+    assert window.session is first_workspace.session
+    assert window.vtk_view.flow_data is not None
+    assert window.cfd_flow_series is not None
+    assert window.cfd_result_item is not None
+    assert window.cfd_result_item.text(0) == "flow.xdmf"
+    assert window.cfd_result_item.checkState(0) == Qt.CheckState.Unchecked
+    assert not window.vtk_view.flow_actor.GetVisibility()
 
 
 def test_properties_fit_initial_width_and_scroll_after_user_narrows(
@@ -697,9 +892,7 @@ def test_main_window_opens_and_reopens_a_direct_xdmf_result(
     assert not window.vtk_view.flow_scalar_bar.GetVisibility()
     active_item.setCheckState(0, Qt.CheckState.Checked)
     assert window.vtk_view.actor.GetVisibility()
-    assert (
-        window.vtk_view.actor.GetProperty().GetRepresentationAsString() == "Surface"
-    )
+    assert window.vtk_view.actor.GetProperty().GetRepresentationAsString() == "Surface"
     window.cfd_result_item.setCheckState(0, Qt.CheckState.Checked)
     assert active_item.checkState(0) == Qt.CheckState.Unchecked
     assert not window.vtk_view.actor.GetVisibility()
@@ -1305,6 +1498,32 @@ def test_vtk_view_previews_flips_and_cancels_plane_cut(qtbot) -> None:
     assert normal == pytest.approx((0.0, 0.0, 1.0))
     assert keep_positive
     assert view.cut_triangles.GetOutput().GetBounds()[4] == pytest.approx(1.0)
+    assert len(view.cut_candidates) == 1
+    assert view.selected_cut_candidate_ids == {0}
+    assert view.plane_cut_candidate_points() is None
+    assert view.cut_candidate_actors[0].GetVisibility()
+    selected_color = view.cut_candidate_actors[0].GetProperty().GetColor()
+
+    view._set_hovered_cut_candidate(0)
+    selected_hover_color = view.cut_candidate_actors[0].GetProperty().GetColor()
+    assert selected_hover_color == pytest.approx(
+        view._cut_candidate_selected_hover_color
+    )
+    assert selected_hover_color != pytest.approx(selected_color)
+
+    view.toggle_cut_candidate(0)
+    assert not view.selected_cut_candidate_ids
+    unselected_hover_color = view.cut_candidate_actors[0].GetProperty().GetColor()
+    assert unselected_hover_color == pytest.approx(view._cut_candidate_hover_color)
+    assert unselected_hover_color != pytest.approx(selected_hover_color)
+    view._set_hovered_cut_candidate(None)
+    assert view.cut_candidate_actors[0].GetProperty().GetColor() == pytest.approx(
+        view._cut_candidate_color
+    )
+    with pytest.raises(RuntimeError, match="select at least one"):
+        view.plane_cut_candidate_points()
+    view.select_all_cut_candidates()
+    assert view.selected_cut_candidate_ids == {0}
 
     view.flip_plane_cut_side()
     view.cut_triangles.Update()
@@ -1461,6 +1680,16 @@ def test_plane_cut_workflow_applies_caps_and_undoes(qtbot, tmp_path: Path) -> No
     assert not window.cut_panel.opposite_side_button.isChecked()
     assert not window.undo_cut_action.isEnabled()
     assert window.cut_panel.apply_button.text() == "Apply"
+    assert window.cut_panel.apply_button.isEnabled()
+    assert window.cut_panel.intersections_status.text().startswith("1 of 1 selected")
+    assert not window.cut_panel.select_all_button.isEnabled()
+    assert window.cut_panel.clear_selection_button.isEnabled()
+
+    window.cut_panel.clear_selection_button.click()
+    assert not window.cut_panel.apply_button.isEnabled()
+    assert window.cut_panel.intersections_status.text().startswith("0 of 1 selected")
+    assert window.cut_panel.select_all_button.isEnabled()
+    window.cut_panel.select_all_button.click()
     assert window.cut_panel.apply_button.isEnabled()
 
     window.cut_panel.opposite_side_button.click()

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from PySide6.QtCore import (
     QEvent,
     QFileInfo,
+    QObject,
     QPoint,
     QPointF,
     QProcess,
@@ -32,6 +34,7 @@ from PySide6.QtGui import (
     QPolygonF,
 )
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QApplication,
     QDialog,
     QDialogButtonBox,
@@ -104,7 +107,7 @@ from studio.gui.window_frame import (
     install_dialog_window_frame,
 )
 from studio.meshing import GmshMeshSummary
-from studio.model import GeometryRevision, SurfaceModel
+from studio.model import CfdSetup, GeometryRevision, SurfaceModel
 from studio.processing import summarize_surface
 from studio.project import (
     PROJECT_EXTENSION,
@@ -130,6 +133,35 @@ _CUT_PLANE_PAGE = 5
 _MODEL_WORKSPACE = 0
 _MESH_WORKSPACE = 1
 _CFD_WORKSPACE = 2
+
+
+@dataclass(slots=True)
+class _WorkspaceState:
+    """Tree and transient display state owned by one editing session."""
+
+    workspace_id: str
+    session: StudioSession
+    root_item: QTreeWidgetItem
+    geometry_item: QTreeWidgetItem
+    no_geometry_item: QTreeWidgetItem | None
+    boundaries_item: QTreeWidgetItem
+    no_boundaries_item: QTreeWidgetItem | None
+    boundary_tree_items: dict[int, QTreeWidgetItem]
+    mesh_item: QTreeWidgetItem
+    surface_mesh_item: QTreeWidgetItem
+    volume_mesh_item: QTreeWidgetItem
+    volume_mesh_output_item: QTreeWidgetItem | None
+    cfd_item: QTreeWidgetItem
+    cfd_page_items: dict[CfdPanelPage, QTreeWidgetItem]
+    cfd_result_item: QTreeWidgetItem | None = None
+    geometry_tree_items: dict[str, QTreeWidgetItem] = field(default_factory=dict)
+    visible_geometry_revision_ids: set[str] = field(default_factory=set)
+    active_geometry_revision_id: str | None = None
+    selected_geometry_revision_id: str | None = None
+    cfd_flow_series: CfdFlowSeries | None = None
+    standalone_cfd_result: CfdResultReference | None = None
+    cfd_result_visible: bool = True
+    surface_opacity: float = 1.0
 
 
 class _ConnectedProjectTreeStyle(QProxyStyle):
@@ -597,6 +629,10 @@ class MainWindow(QMainWindow):
             else CfdRuntimeLocator(self.settings)
         )
         self.session = session or StudioSession(self)
+        self._workspaces: list[_WorkspaceState] = []
+        self._active_workspace: _WorkspaceState | None = None
+        self._next_workspace_id = 0
+        self._session_connection_handles: dict[int, list[object]] = {}
         self.import_panel = ImportPanel()
         self.validation_panel = ValidationPanel()
         self.cut_panel = CutPanel()
@@ -639,6 +675,8 @@ class MainWindow(QMainWindow):
         self.set_theme(self.current_theme, emit_change=False)
         self._connect_session()
         self._connect_cfd_job()
+        if self.session.surface is not None:
+            self._restore_active_workspace_ui(rebuild_tree=True)
         self._update_document_title()
         self._show_status_message("Ready")
         self.statusBar().setSizeGripEnabled(False)
@@ -709,11 +747,18 @@ class MainWindow(QMainWindow):
         project_layout.setContentsMargins(4, 5, 4, 4)
         project_layout.setSpacing(3)
 
-        project_title = QLabel("PROJECT")
+        project_title = QLabel("WORKSPACES")
         project_title.setObjectName("projectPaneTitle")
         self.project_tree = QTreeWidget()
         self.project_tree.setObjectName("projectTree")
         self.project_tree.setHeaderHidden(True)
+        self.project_tree.setSelectionMode(
+            QAbstractItemView.SelectionMode.ExtendedSelection
+        )
+        self.project_tree.setToolTip(
+            "Use geometry checkboxes to show shapes together; Ctrl/Shift-click "
+            "items to edit their opacity together"
+        )
         self.project_tree.setRootIsDecorated(True)
         self.project_tree.setIndentation(12)
         self.project_tree.setIconSize(QSize(13, 13))
@@ -788,108 +833,9 @@ class MainWindow(QMainWindow):
         self.property_sections[_CUT_PLANE_PAGE] = cut_sections
         self.properties_stack.addWidget(cut_page)
 
-        self.project_root_item = QTreeWidgetItem(("Untitled",))
-        root_font = self.project_root_item.font(0)
-        root_font.setBold(True)
-        self.project_root_item.setFont(0, root_font)
-        self._configure_project_item(
-            self.project_root_item,
-            _GEOMETRY_PAGE,
-            _MODEL_WORKSPACE,
-        )
-        self.project_tree.addTopLevelItem(self.project_root_item)
-
-        self.geometry_item = QTreeWidgetItem(("Geometry",))
-        self.geometry_item.setIcon(0, _project_icon("geometry"))
-        self._configure_project_item(
-            self.geometry_item,
-            _GEOMETRY_PAGE,
-            _MODEL_WORKSPACE,
-        )
-        self.project_root_item.addChild(self.geometry_item)
-        self.no_geometry_item = QTreeWidgetItem(("No geometry loaded",))
-        self._configure_project_item(
-            self.no_geometry_item,
-            _GEOMETRY_PAGE,
-            _MODEL_WORKSPACE,
-        )
-        self.no_geometry_item.setFlags(
-            self.no_geometry_item.flags() & ~Qt.ItemFlag.ItemIsUserCheckable
-        )
-        self.geometry_item.addChild(self.no_geometry_item)
-
-        self.boundaries_item = QTreeWidgetItem(("Boundaries",))
-        self.boundaries_item.setIcon(0, _project_icon("boundaries"))
-        self._configure_project_item(
-            self.boundaries_item,
-            _BOUNDARIES_PAGE,
-            _MODEL_WORKSPACE,
-        )
-        self.project_root_item.addChild(self.boundaries_item)
-        self.no_boundaries_item = QTreeWidgetItem(("No boundaries",))
-        self._configure_project_item(
-            self.no_boundaries_item,
-            _BOUNDARIES_PAGE,
-            _MODEL_WORKSPACE,
-        )
-        self.boundaries_item.addChild(self.no_boundaries_item)
-        self._boundary_tree_items: dict[int, QTreeWidgetItem] = {}
-
-        self.mesh_item = QTreeWidgetItem(("Mesh",))
-        self.mesh_item.setIcon(0, _project_icon("mesh"))
-        self._configure_project_item(
-            self.mesh_item,
-            _SURFACE_MESH_PAGE,
-            _MESH_WORKSPACE,
-        )
-        self.project_root_item.addChild(self.mesh_item)
-        self.surface_mesh_item = QTreeWidgetItem(("Surface Mesh",))
-        self._configure_project_item(
-            self.surface_mesh_item,
-            _SURFACE_MESH_PAGE,
-            _MESH_WORKSPACE,
-        )
-        self.mesh_item.addChild(self.surface_mesh_item)
-        self.volume_mesh_item = QTreeWidgetItem(("Volume Mesh",))
-        self._configure_project_item(
-            self.volume_mesh_item,
-            _VOLUME_MESH_PAGE,
-            _MESH_WORKSPACE,
-        )
-        self.mesh_item.addChild(self.volume_mesh_item)
-        self.volume_mesh_output_item: QTreeWidgetItem | None = None
-
-        self.cfd_item = QTreeWidgetItem(("CFD",))
-        self.cfd_item.setIcon(0, _project_icon("simulation"))
-        self._configure_project_item(
-            self.cfd_item,
-            _CFD_PAGE,
-            _CFD_WORKSPACE,
-        )
-        self.project_root_item.addChild(self.cfd_item)
-        self.cfd_page_items: dict[CfdPanelPage, QTreeWidgetItem] = {}
-        for page, title in (
-            (CfdPanelPage.SETUP, "Physics"),
-            (CfdPanelPage.BOUNDARIES, "Boundary Conditions"),
-            (CfdPanelPage.SOLVER, "Solver"),
-            (CfdPanelPage.RUN, "Run"),
-            (CfdPanelPage.RESULTS, "Results"),
-        ):
-            item = QTreeWidgetItem((title,))
-            self._configure_project_item(
-                item,
-                _CFD_PAGE,
-                _CFD_WORKSPACE,
-            )
-            item.setData(0, _CFD_SECTION_ROLE, page.value)
-            self.cfd_item.addChild(item)
-            self.cfd_page_items[page] = item
-        self.cfd_setup_item = self.cfd_page_items[CfdPanelPage.SETUP]
-        self.cfd_boundaries_item = self.cfd_page_items[CfdPanelPage.BOUNDARIES]
-        self.cfd_solver_item = self.cfd_page_items[CfdPanelPage.SOLVER]
-        self.cfd_run_item = self.cfd_page_items[CfdPanelPage.RUN]
-        self.cfd_results_item = self.cfd_page_items[CfdPanelPage.RESULTS]
-        self.cfd_result_item: QTreeWidgetItem | None = None
+        initial_workspace = self._create_workspace_tree(self.session)
+        self._workspaces.append(initial_workspace)
+        self._use_workspace_tree(initial_workspace)
 
         self.project_root_item.setExpanded(True)
         self.geometry_item.setExpanded(False)
@@ -898,10 +844,9 @@ class MainWindow(QMainWindow):
         self.cfd_item.setExpanded(False)
 
         self.project_tree.currentItemChanged.connect(self._show_property_page)
+        self.project_tree.itemSelectionChanged.connect(self._sync_workspace_overlays)
         self.project_tree.itemChanged.connect(self._set_surface_layer_visibility)
-        self.project_tree.setContextMenuPolicy(
-            Qt.ContextMenuPolicy.CustomContextMenu
-        )
+        self.project_tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.project_tree.customContextMenuRequested.connect(
             self._show_project_tree_context_menu
         )
@@ -981,6 +926,407 @@ class MainWindow(QMainWindow):
         item.setData(0, _PAGE_ROLE, page_index)
         item.setData(0, _WORKSPACE_ROLE, workspace_index)
 
+    def _create_workspace_tree(self, session: StudioSession) -> _WorkspaceState:
+        """Create one complete project-tree branch for an editing session."""
+
+        workspace_id = f"workspace-{self._next_workspace_id:04d}"
+        self._next_workspace_id += 1
+        root_item = QTreeWidgetItem(("Untitled",))
+        root_font = root_item.font(0)
+        root_font.setBold(True)
+        root_item.setFont(0, root_font)
+        self._configure_project_item(root_item, _GEOMETRY_PAGE, _MODEL_WORKSPACE)
+        self.project_tree.addTopLevelItem(root_item)
+
+        geometry_item = QTreeWidgetItem(("Geometry",))
+        geometry_item.setIcon(0, _project_icon("geometry"))
+        self._configure_project_item(
+            geometry_item,
+            _GEOMETRY_PAGE,
+            _MODEL_WORKSPACE,
+        )
+        root_item.addChild(geometry_item)
+        no_geometry_item = QTreeWidgetItem(("No geometry loaded",))
+        self._configure_project_item(
+            no_geometry_item,
+            _GEOMETRY_PAGE,
+            _MODEL_WORKSPACE,
+        )
+        no_geometry_item.setFlags(
+            no_geometry_item.flags() & ~Qt.ItemFlag.ItemIsUserCheckable
+        )
+        geometry_item.addChild(no_geometry_item)
+
+        boundaries_item = QTreeWidgetItem(("Boundaries",))
+        boundaries_item.setIcon(0, _project_icon("boundaries"))
+        self._configure_project_item(
+            boundaries_item,
+            _BOUNDARIES_PAGE,
+            _MODEL_WORKSPACE,
+        )
+        root_item.addChild(boundaries_item)
+        no_boundaries_item = QTreeWidgetItem(("No boundaries",))
+        self._configure_project_item(
+            no_boundaries_item,
+            _BOUNDARIES_PAGE,
+            _MODEL_WORKSPACE,
+        )
+        boundaries_item.addChild(no_boundaries_item)
+
+        mesh_item = QTreeWidgetItem(("Mesh",))
+        mesh_item.setIcon(0, _project_icon("mesh"))
+        self._configure_project_item(
+            mesh_item,
+            _SURFACE_MESH_PAGE,
+            _MESH_WORKSPACE,
+        )
+        root_item.addChild(mesh_item)
+        surface_mesh_item = QTreeWidgetItem(("Surface Mesh",))
+        self._configure_project_item(
+            surface_mesh_item,
+            _SURFACE_MESH_PAGE,
+            _MESH_WORKSPACE,
+        )
+        mesh_item.addChild(surface_mesh_item)
+        volume_mesh_item = QTreeWidgetItem(("Volume Mesh",))
+        self._configure_project_item(
+            volume_mesh_item,
+            _VOLUME_MESH_PAGE,
+            _MESH_WORKSPACE,
+        )
+        mesh_item.addChild(volume_mesh_item)
+
+        cfd_item = QTreeWidgetItem(("CFD",))
+        cfd_item.setIcon(0, _project_icon("simulation"))
+        self._configure_project_item(cfd_item, _CFD_PAGE, _CFD_WORKSPACE)
+        root_item.addChild(cfd_item)
+        cfd_page_items: dict[CfdPanelPage, QTreeWidgetItem] = {}
+        for page, title in (
+            (CfdPanelPage.SETUP, "Physics"),
+            (CfdPanelPage.BOUNDARIES, "Boundary Conditions"),
+            (CfdPanelPage.SOLVER, "Solver"),
+            (CfdPanelPage.RUN, "Run"),
+            (CfdPanelPage.RESULTS, "Results"),
+        ):
+            item = QTreeWidgetItem((title,))
+            self._configure_project_item(item, _CFD_PAGE, _CFD_WORKSPACE)
+            item.setData(0, _CFD_SECTION_ROLE, page.value)
+            cfd_item.addChild(item)
+            cfd_page_items[page] = item
+
+        root_item.setExpanded(True)
+        return _WorkspaceState(
+            workspace_id=workspace_id,
+            session=session,
+            root_item=root_item,
+            geometry_item=geometry_item,
+            no_geometry_item=no_geometry_item,
+            boundaries_item=boundaries_item,
+            no_boundaries_item=no_boundaries_item,
+            boundary_tree_items={},
+            mesh_item=mesh_item,
+            surface_mesh_item=surface_mesh_item,
+            volume_mesh_item=volume_mesh_item,
+            volume_mesh_output_item=None,
+            cfd_item=cfd_item,
+            cfd_page_items=cfd_page_items,
+        )
+
+    def _use_workspace_tree(self, workspace: _WorkspaceState) -> None:
+        """Point active-tree attributes at one workspace branch."""
+
+        self._active_workspace = workspace
+        self.project_root_item = workspace.root_item
+        self.geometry_item = workspace.geometry_item
+        self.no_geometry_item = workspace.no_geometry_item
+        self.boundaries_item = workspace.boundaries_item
+        self.no_boundaries_item = workspace.no_boundaries_item
+        self._boundary_tree_items = workspace.boundary_tree_items
+        self.mesh_item = workspace.mesh_item
+        self.surface_mesh_item = workspace.surface_mesh_item
+        self.volume_mesh_item = workspace.volume_mesh_item
+        self.volume_mesh_output_item = workspace.volume_mesh_output_item
+        self.cfd_item = workspace.cfd_item
+        self.cfd_page_items = workspace.cfd_page_items
+        self.cfd_setup_item = workspace.cfd_page_items[CfdPanelPage.SETUP]
+        self.cfd_boundaries_item = workspace.cfd_page_items[CfdPanelPage.BOUNDARIES]
+        self.cfd_solver_item = workspace.cfd_page_items[CfdPanelPage.SOLVER]
+        self.cfd_run_item = workspace.cfd_page_items[CfdPanelPage.RUN]
+        self.cfd_results_item = workspace.cfd_page_items[CfdPanelPage.RESULTS]
+        self.cfd_result_item = workspace.cfd_result_item
+        self._geometry_tree_items = workspace.geometry_tree_items
+        self._visible_geometry_revision_ids = workspace.visible_geometry_revision_ids
+        self._active_geometry_revision_id = workspace.active_geometry_revision_id
+        self._selected_geometry_revision_id = workspace.selected_geometry_revision_id
+        self.cfd_flow_series = workspace.cfd_flow_series
+
+    def _sync_active_workspace_state(self) -> None:
+        """Retain active aliases before another workspace becomes active."""
+
+        workspace = self._active_workspace
+        if workspace is None:
+            return
+        workspace.no_geometry_item = self.no_geometry_item
+        workspace.no_boundaries_item = self.no_boundaries_item
+        workspace.boundary_tree_items = self._boundary_tree_items
+        workspace.volume_mesh_output_item = self.volume_mesh_output_item
+        workspace.cfd_result_item = self.cfd_result_item
+        workspace.geometry_tree_items = self._geometry_tree_items
+        workspace.visible_geometry_revision_ids = self._visible_geometry_revision_ids
+        workspace.active_geometry_revision_id = self._active_geometry_revision_id
+        workspace.selected_geometry_revision_id = self._selected_geometry_revision_id
+        workspace.cfd_flow_series = self.cfd_flow_series
+        if (
+            self.cfd_result_item is not None
+            and self.cfd_result_item.data(0, _CFD_RESULT_VISIBILITY_ROLE) is True
+        ):
+            workspace.cfd_result_visible = (
+                self.cfd_result_item.checkState(0) == Qt.CheckState.Checked
+            )
+
+    def _workspace_for_item(
+        self, item: QTreeWidgetItem | None
+    ) -> _WorkspaceState | None:
+        if item is None:
+            return None
+        root = item
+        while root.parent() is not None:
+            root = root.parent()
+        return next(
+            (
+                workspace
+                for workspace in self._workspaces
+                if workspace.root_item is root
+            ),
+            None,
+        )
+
+    def _selected_workspaces(self) -> tuple[_WorkspaceState, ...]:
+        selected_ids = {
+            workspace.workspace_id
+            for item in self.project_tree.selectedItems()
+            if (workspace := self._workspace_for_item(item)) is not None
+        }
+        return tuple(
+            workspace
+            for workspace in self._workspaces
+            if workspace.workspace_id in selected_ids
+        )
+
+    def _sync_workspace_overlays(self) -> None:
+        """Overlay checked geometry layers from every non-active workspace."""
+
+        active = self._active_workspace
+        overlays: dict[str, tuple[SurfaceModel, float]] = {}
+        for workspace in self._workspaces:
+            if workspace is active:
+                continue
+            for revision in workspace.session.geometry_history:
+                if revision.revision_id not in workspace.visible_geometry_revision_ids:
+                    continue
+                layer_id = f"{workspace.workspace_id}:{revision.revision_id}"
+                overlays[layer_id] = (
+                    revision.surface,
+                    workspace.surface_opacity,
+                )
+        self.vtk_view.set_workspace_overlays(overlays)
+        if active is not None:
+            self.mesh_display_panel.set_surface_opacity(active.surface_opacity)
+
+    def _set_selected_workspace_opacity(self, opacity: float) -> None:
+        """Apply one opacity to all selected workspace geometries."""
+
+        selected = self._selected_workspaces()
+        if not selected and self._active_workspace is not None:
+            selected = (self._active_workspace,)
+        for workspace in selected:
+            workspace.surface_opacity = opacity
+        if self._active_workspace in selected:
+            self.vtk_view.set_surface_opacity(opacity)
+        self._sync_workspace_overlays()
+
+    def _reset_workspace_ui(self) -> None:
+        """Clear shared inspectors and renderers without changing any tree."""
+
+        self.vtk_view.clear()
+        self.import_panel.clear()
+        self.validation_panel.clear()
+        self.boundary_panel.clear()
+        self.openings_panel.clear()
+        self.cut_panel.clear()
+        self.remesh_panel.clear()
+        self.meshing_panel.clear()
+        self.cfd_panel.clear()
+        self._cut_undo_available = False
+        self.undo_cut_action.setEnabled(False)
+        self.fit_action.setEnabled(False)
+        self.save_project_action.setEnabled(False)
+        self.save_project_as_action.setEnabled(False)
+
+    def _restore_active_workspace_ui(self, *, rebuild_tree: bool = False) -> None:
+        """Populate shared UI controls from the active independent session."""
+
+        workspace = self._active_workspace
+        if workspace is None:
+            return
+        self._reset_workspace_ui()
+        # The VTK flow actors were cleared even when the workspace retains a
+        # parsed series, so force the normal restore path to rebuild them.
+        self.cfd_flow_series = None
+        self.mesh_display_panel.set_surface_opacity(workspace.surface_opacity)
+        self.vtk_view.set_surface_opacity(workspace.surface_opacity)
+        surface = self.session.surface
+        if surface is None:
+            if workspace.standalone_cfd_result is not None:
+                self._restore_project_cfd_result(
+                    workspace.standalone_cfd_result,
+                    visible=workspace.cfd_result_visible,
+                )
+            self._update_document_title()
+            return
+
+        display_path = self.session.source_path or self.session.project_path
+        if display_path is not None:
+            path_text = str(display_path)
+            self.import_panel.set_source_path(path_text)
+            self.meshing_panel.set_source_path(path_text)
+            self.cfd_panel.set_source_path(path_text)
+        if rebuild_tree:
+            self._update_project_source(str(display_path or "Untitled"))
+            if self.session.project_path is not None:
+                self._update_project_path(self.session.project_path)
+            self._update_geometry_history(
+                self.session.geometry_history,
+                self.session.active_geometry_revision_id or "",
+            )
+            self._update_project_surface(surface)
+        else:
+            visible = self._visible_geometry_revision_ids & {
+                revision.revision_id for revision in self.session.geometry_history
+            }
+            active_id = self.session.active_geometry_revision_id or ""
+            if not visible and active_id:
+                visible = {active_id}
+                self._visible_geometry_revision_ids = visible
+            self.vtk_view.set_geometry_history(
+                self.session.geometry_history,
+                active_id,
+                visible,
+            )
+
+        self.vtk_view.set_surface(surface)
+        self.openings_panel.set_surface_available(surface)
+        self.cut_panel.set_surface_available(surface)
+        self.boundary_panel.set_surface(surface)
+        self.remesh_panel.set_surface(surface)
+        self.meshing_panel.set_surface(surface)
+        self.cfd_panel.set_surface(surface)
+        if self.session.summary is not None:
+            self.import_panel.set_summary(self.session.summary)
+        if self.session.validation is not None:
+            self.validation_panel.set_report(self.session.validation)
+            self.meshing_panel.set_validation(self.session.validation)
+        self.openings_panel.set_openings(self.session.openings)
+        self.vtk_view.set_openings(self.session.openings)
+        self.cfd_panel.set_setup(self.session.cfd_setup)
+        self._set_cut_undo_available(self.session.can_undo_plane_cut)
+        self.remesh_panel.set_undo_available(self.session.can_undo_surface_remesh)
+        self.fit_action.setEnabled(True)
+        self.save_project_action.setEnabled(True)
+        self.save_project_as_action.setEnabled(True)
+        if self.session.volume_mesh_summary is not None:
+            summary = self.session.volume_mesh_summary
+            reference = self.session.volume_mesh_reference
+            target_size = reference.target_size if reference is not None else None
+            self.meshing_panel.restore_generated_summary(summary, target_size)
+            self.cfd_panel.set_mesh_summary(summary)
+            if rebuild_tree:
+                self._update_project_mesh(summary)
+        if self.session.cfd_result is not None:
+            self._restore_project_cfd_result(
+                self.session.cfd_result,
+                visible=workspace.cfd_result_visible,
+            )
+        self._sync_active_workspace_state()
+        self._update_document_title()
+
+    def _activate_workspace(self, workspace: _WorkspaceState) -> bool:
+        """Switch all shared editing controls to another tree workspace."""
+
+        if workspace is self._active_workspace:
+            return True
+        if self.cfd_job.is_active:
+            self._show_status_message(
+                "Finish or cancel the active CFD run before switching workspaces"
+            )
+            return False
+        if self.vtk_view.cut_active:
+            self.vtk_view.cancel_plane_cut()
+            self._set_cut_task_active(False)
+        selected_item = self.project_tree.currentItem()
+        self._sync_active_workspace_state()
+        self._disconnect_session(self.session)
+        self.session = workspace.session
+        self._use_workspace_tree(workspace)
+        self._connect_session()
+        self._restore_active_workspace_ui()
+        if (
+            selected_item is None
+            or self._workspace_for_item(selected_item) is not workspace
+        ):
+            self.project_tree.blockSignals(True)
+            self.project_tree.setCurrentItem(workspace.root_item)
+            self.project_tree.blockSignals(False)
+        self._sync_workspace_overlays()
+        return True
+
+    def _workspace_for_new_document(
+        self,
+    ) -> tuple[_WorkspaceState, _WorkspaceState | None]:
+        """Reuse the initial empty branch or activate a new workspace."""
+
+        if self.cfd_job.is_active:
+            raise RuntimeError(
+                "finish or cancel the active CFD run before adding a workspace"
+            )
+        active = self._active_workspace
+        if (
+            active is not None
+            and self.session.surface is None
+            and active.standalone_cfd_result is None
+        ):
+            return active, None
+        previous = active
+        workspace = self._create_workspace_tree(StudioSession(self))
+        self._workspaces.append(workspace)
+        if not self._activate_workspace(workspace):
+            index = self.project_tree.indexOfTopLevelItem(workspace.root_item)
+            if index >= 0:
+                self.project_tree.takeTopLevelItem(index)
+            self._workspaces.remove(workspace)
+            raise RuntimeError("could not activate the new workspace")
+        return workspace, previous
+
+    def _remove_failed_workspace(
+        self,
+        workspace: _WorkspaceState,
+        previous: _WorkspaceState | None,
+    ) -> None:
+        """Roll back a newly created branch after an import/open failure."""
+
+        if previous is None or workspace not in self._workspaces:
+            return
+        self._disconnect_session(workspace.session)
+        index = self.project_tree.indexOfTopLevelItem(workspace.root_item)
+        if index >= 0:
+            self.project_tree.takeTopLevelItem(index)
+        self._workspaces.remove(workspace)
+        self.session = previous.session
+        self._use_workspace_tree(previous)
+        self._connect_session()
+        self._restore_active_workspace_ui()
+        self.project_tree.setCurrentItem(previous.root_item)
+
     def _property_page(
         self, definitions: tuple[tuple[str, QWidget], ...]
     ) -> tuple[QScrollArea, tuple[PropertySection, ...]]:
@@ -1018,6 +1364,15 @@ class MainWindow(QMainWindow):
             if self.boundary_panel.selected_boundary_id is not None:
                 self.boundary_panel.select_boundary(None)
             return
+        workspace = self._workspace_for_item(current)
+        if workspace is not None and workspace is not self._active_workspace:
+            previous_workspace = self._active_workspace
+            if not self._activate_workspace(workspace):
+                if previous_workspace is not None:
+                    self.project_tree.blockSignals(True)
+                    self.project_tree.setCurrentItem(previous_workspace.root_item)
+                    self.project_tree.blockSignals(False)
+                return
         page_index = current.data(0, _PAGE_ROLE)
         if not isinstance(page_index, int):
             return
@@ -1036,6 +1391,7 @@ class MainWindow(QMainWindow):
         else:
             self._selected_geometry_revision_id = None
             self.import_panel.set_activation_available(False)
+        self._sync_active_workspace_state()
         if page_index == _CFD_PAGE:
             cfd_page = current.data(0, _CFD_SECTION_ROLE)
             if isinstance(cfd_page, str):
@@ -1125,6 +1481,7 @@ class MainWindow(QMainWindow):
             self.volume_mesh_item.removeChild(self.volume_mesh_output_item)
             self.volume_mesh_output_item = None
         self._clear_project_cfd_result()
+        self._sync_active_workspace_state()
         self._update_document_title()
 
     def _update_geometry_history(
@@ -1149,8 +1506,7 @@ class MainWindow(QMainWindow):
                     _MODEL_WORKSPACE,
                 )
                 self.no_geometry_item.setFlags(
-                    self.no_geometry_item.flags()
-                    & ~Qt.ItemFlag.ItemIsUserCheckable
+                    self.no_geometry_item.flags() & ~Qt.ItemFlag.ItemIsUserCheckable
                 )
                 self.geometry_item.addChild(self.no_geometry_item)
             finally:
@@ -1160,6 +1516,7 @@ class MainWindow(QMainWindow):
             self._active_geometry_revision_id = None
             self._selected_geometry_revision_id = None
             self.vtk_view.set_geometry_history((), "", set())
+            self._sync_active_workspace_state()
             return
         revision_ids = {revision.revision_id for revision in revisions}
         previous_active_id = self._active_geometry_revision_id
@@ -1239,6 +1596,7 @@ class MainWindow(QMainWindow):
         selected_item = self._geometry_tree_items.get(preferred_selection or "")
         if select_geometry_item and selected_item is not None:
             self.project_tree.setCurrentItem(selected_item)
+        self._sync_active_workspace_state()
 
     def _set_surface_layer_visibility(
         self,
@@ -1249,8 +1607,20 @@ class MainWindow(QMainWindow):
 
         if self._updating_surface_layers:
             return
+        workspace = self._workspace_for_item(item)
+        if workspace is not None and workspace is not self._active_workspace:
+            revision_id = item.data(0, _GEOMETRY_REVISION_ROLE)
+            if isinstance(revision_id, str):
+                if item.checkState(0) == Qt.CheckState.Checked:
+                    workspace.visible_geometry_revision_ids.add(revision_id)
+                else:
+                    workspace.visible_geometry_revision_ids.discard(revision_id)
+                self._sync_workspace_overlays()
+            return
         if item.data(0, _CFD_RESULT_VISIBILITY_ROLE) is True:
             visible = item.checkState(0) == Qt.CheckState.Checked
+            if self._active_workspace is not None:
+                self._active_workspace.cfd_result_visible = visible
             if visible:
                 self._set_active_geometry_layer_visible(False)
             self.vtk_view.set_flow_visible(visible)
@@ -1276,10 +1646,18 @@ class MainWindow(QMainWindow):
             )
 
     def _show_project_tree_context_menu(self, position: QPoint) -> None:
-        """Offer dependency-aware actions for one Geometry history entry."""
+        """Offer workspace and dependency-aware project-tree actions."""
 
         item = self.project_tree.itemAt(position)
         if item is None:
+            return
+        workspace = self._workspace_for_item(item)
+        if item.parent() is None and workspace is not None:
+            self.project_tree.setCurrentItem(item)
+            menu = QMenu(self.project_tree)
+            close_action = menu.addAction("Close Workspace…")
+            close_action.triggered.connect(lambda: self.close_workspace(workspace))
+            menu.exec(self.project_tree.viewport().mapToGlobal(position))
             return
         revision_id = item.data(0, _GEOMETRY_REVISION_ROLE)
         if not isinstance(revision_id, str):
@@ -1287,6 +1665,43 @@ class MainWindow(QMainWindow):
         self.project_tree.setCurrentItem(item)
         menu = self._build_geometry_context_menu(revision_id)
         menu.exec(self.project_tree.viewport().mapToGlobal(position))
+
+    def close_workspace(self, workspace: _WorkspaceState | None = None) -> bool:
+        """Close one tree workspace after handling its unsaved project."""
+
+        target = workspace or self._active_workspace
+        if target is None or target not in self._workspaces:
+            return False
+        if target is not self._active_workspace and not self._activate_workspace(
+            target
+        ):
+            return False
+        if self.cfd_job.is_active:
+            self._show_status_message(
+                "Finish or cancel the active CFD run before closing its workspace"
+            )
+            return False
+        if not self._confirm_discard_changes("closing this workspace"):
+            return False
+
+        target_index = self._workspaces.index(target)
+        self._disconnect_session(target.session)
+        tree_index = self.project_tree.indexOfTopLevelItem(target.root_item)
+        if tree_index >= 0:
+            self.project_tree.takeTopLevelItem(tree_index)
+        self._workspaces.remove(target)
+
+        if not self._workspaces:
+            replacement = self._create_workspace_tree(StudioSession(self))
+            self._workspaces.append(replacement)
+        next_index = min(target_index, len(self._workspaces) - 1)
+        replacement = self._workspaces[next_index]
+        self.session = replacement.session
+        self._use_workspace_tree(replacement)
+        self._connect_session()
+        self._restore_active_workspace_ui()
+        self.project_tree.setCurrentItem(replacement.root_item)
+        return True
 
     def _build_geometry_context_menu(self, revision_id: str) -> QMenu:
         """Build the context menu separately so its actions are testable."""
@@ -1316,8 +1731,7 @@ class MainWindow(QMainWindow):
             return False
 
         items = [
-            f"- {geometry_count} Geometry "
-            f"entr{'y' if geometry_count == 1 else 'ies'}"
+            f"- {geometry_count} Geometry entr{'y' if geometry_count == 1 else 'ies'}"
         ]
         if removes_mesh:
             items.append("- Volume mesh")
@@ -1388,6 +1802,8 @@ class MainWindow(QMainWindow):
         self.fit_action.setEnabled(False)
         self.save_project_action.setEnabled(False)
         self.save_project_as_action.setEnabled(False)
+        self._sync_active_workspace_state()
+        self._sync_workspace_overlays()
         self._update_document_title()
 
     def _update_project_path(self, project_path: object) -> None:
@@ -1398,6 +1814,7 @@ class MainWindow(QMainWindow):
             self.project_root_item.setToolTip(0, str(project_path))
         else:
             self.project_root_item.setToolTip(0, "")
+        self._sync_active_workspace_state()
         self._update_document_title()
 
     def _update_document_title(self, *_args: object) -> None:
@@ -1452,6 +1869,7 @@ class MainWindow(QMainWindow):
                 self._boundary_tree_items[selected_boundary_id]
             )
         self.boundaries_item.setExpanded(True)
+        self._sync_active_workspace_state()
 
     def _clear_project_cfd_result(self) -> None:
         self.cfd_flow_series = None
@@ -1460,6 +1878,7 @@ class MainWindow(QMainWindow):
         if self.cfd_result_item is not None:
             self.cfd_results_item.removeChild(self.cfd_result_item)
             self.cfd_result_item = None
+        self._sync_active_workspace_state()
 
     def _update_project_mesh(self, summary: GmshMeshSummary) -> None:
         """Add the generated volume mesh to the project hierarchy."""
@@ -1479,6 +1898,7 @@ class MainWindow(QMainWindow):
         reference = self.session.volume_mesh_reference
         target_size = reference.target_size if reference is not None else None
         self.meshing_panel.restore_generated_summary(summary, target_size)
+        self._sync_active_workspace_state()
 
     def _handle_project_resource_warning(self, message: str) -> None:
         """Keep a project usable while making an external-file failure visible."""
@@ -1618,6 +2038,13 @@ class MainWindow(QMainWindow):
         self.cut_panel.flip_requested.connect(self.flip_plane_cut_side)
         self.cut_panel.apply_requested.connect(self.apply_plane_cut)
         self.cut_panel.cancel_requested.connect(self.cancel_plane_cut)
+        self.cut_panel.select_all_requested.connect(
+            self.vtk_view.select_all_cut_candidates
+        )
+        self.cut_panel.clear_selection_requested.connect(
+            self.vtk_view.clear_cut_candidate_selection
+        )
+        self.vtk_view.cut_candidates_changed.connect(self.cut_panel.set_cut_candidates)
         self.remesh_panel.remesh_requested.connect(self.remesh_surface)
         self.remesh_panel.undo_requested.connect(self.undo_surface_remesh)
         self.meshing_panel.browse_requested.connect(self._choose_mesh_output)
@@ -1643,10 +2070,20 @@ class MainWindow(QMainWindow):
             self._sync_cfd_slice_position_from_view
         )
         self.cfd_panel.time_step_changed.connect(self._set_cfd_result_time_step)
-        self.cfd_panel.setup_changed.connect(self.session.set_cfd_setup)
+        self.cfd_panel.setup_changed.connect(self._set_cfd_setup)
         self.cfd_panel.boundary_selected.connect(self.vtk_view.set_selected_boundary)
+        self.boundary_panel.selection_changed.connect(
+            self.vtk_view.set_selected_boundary
+        )
+        self.boundary_panel.selection_changed.connect(
+            self._sync_project_boundary_selection
+        )
+        self.boundary_panel.update_requested.connect(self.update_boundary)
         self.mesh_display_panel.edges_visible_changed.connect(
             self.mesh_edges_action.setChecked
+        )
+        self.mesh_display_panel.surface_opacity_changed.connect(
+            self._set_selected_workspace_opacity
         )
         self.mesh_display_panel.edge_width_changed.connect(
             self.vtk_view.set_mesh_edge_width
@@ -1676,63 +2113,77 @@ class MainWindow(QMainWindow):
         self.vtk_view.set_mesh_edges_visible(visible)
         self.mesh_display_panel.set_edges_visible(visible)
 
+    def _set_cfd_setup(self, setup: object) -> None:
+        """Route shared CFD controls to the currently active session."""
+
+        if isinstance(setup, CfdSetup):
+            self.session.set_cfd_setup(setup)
+
+    def _enable_surface_actions(self, _surface: object) -> None:
+        self.fit_action.setEnabled(True)
+        self.save_project_action.setEnabled(True)
+        self.save_project_as_action.setEnabled(True)
+
+    def _session_connections(self, session: StudioSession) -> tuple[tuple, ...]:
+        """Return the shared UI bindings for one active session."""
+
+        return (
+            (session.source_changed, self.import_panel.set_source_path),
+            (session.source_changed, self.meshing_panel.set_source_path),
+            (session.source_changed, self.cfd_panel.set_source_path),
+            (session.source_changed, self._update_project_source),
+            (session.session_cleared, self._clear_loaded_session),
+            (session.project_path_changed, self._update_project_path),
+            (session.dirty_changed, self._update_document_title),
+            (session.surface_changed, self.vtk_view.set_surface),
+            (session.surface_changed, self._update_project_surface),
+            (session.geometry_history_changed, self._update_geometry_history),
+            (session.surface_changed, self._enable_surface_actions),
+            (session.surface_changed, self.openings_panel.set_surface_available),
+            (session.surface_changed, self.cut_panel.set_surface_available),
+            (session.surface_changed, self.boundary_panel.set_surface),
+            (session.surface_changed, self.remesh_panel.set_surface),
+            (session.surface_changed, self.meshing_panel.set_surface),
+            (session.surface_changed, self.cfd_panel.set_surface),
+            (session.summary_changed, self.import_panel.set_summary),
+            (session.validation_changed, self.validation_panel.set_report),
+            (session.validation_changed, self.meshing_panel.set_validation),
+            (session.openings_changed, self.openings_panel.set_openings),
+            (session.openings_changed, self.vtk_view.set_openings),
+            (session.boundaries_changed, self.boundary_panel.set_surface),
+            (session.boundaries_changed, self.vtk_view.update_boundary_metadata),
+            (session.boundaries_changed, self._update_project_surface),
+            (session.boundaries_changed, self.cfd_panel.set_surface),
+            (session.cfd_setup_changed, self.cfd_panel.set_setup),
+            (session.cfd_result_changed, self._restore_project_cfd_result),
+            (session.length_unit_changed, self._update_length_unit),
+            (session.project_resource_warning, self._handle_project_resource_warning),
+            (session.cut_undo_available_changed, self._set_cut_undo_available),
+            (
+                session.remesh_undo_available_changed,
+                self.remesh_panel.set_undo_available,
+            ),
+            (session.surface_remeshed, self.remesh_panel.set_result),
+            (session.mesh_generated, self.meshing_panel.set_generated_summary),
+            (session.mesh_generated, self._update_project_mesh),
+            (session.mesh_generated, self.cfd_panel.set_mesh_summary),
+            (session.status_message, self._show_status_message),
+        )
+
     def _connect_session(self) -> None:
-        self.session.source_changed.connect(self.import_panel.set_source_path)
-        self.session.source_changed.connect(self.meshing_panel.set_source_path)
-        self.session.source_changed.connect(self.cfd_panel.set_source_path)
-        self.session.source_changed.connect(self._update_project_source)
-        self.session.session_cleared.connect(self._clear_loaded_session)
-        self.session.project_path_changed.connect(self._update_project_path)
-        self.session.dirty_changed.connect(self._update_document_title)
-        self.session.surface_changed.connect(self.vtk_view.set_surface)
-        self.session.surface_changed.connect(self._update_project_surface)
-        self.session.geometry_history_changed.connect(self._update_geometry_history)
-        self.session.surface_changed.connect(
-            lambda _surface: self.fit_action.setEnabled(True)
-        )
-        self.session.surface_changed.connect(
-            lambda _surface: self.save_project_action.setEnabled(True)
-        )
-        self.session.surface_changed.connect(
-            lambda _surface: self.save_project_as_action.setEnabled(True)
-        )
-        self.session.surface_changed.connect(self.openings_panel.set_surface_available)
-        self.session.surface_changed.connect(self.cut_panel.set_surface_available)
-        self.session.surface_changed.connect(self.boundary_panel.set_surface)
-        self.session.surface_changed.connect(self.remesh_panel.set_surface)
-        self.session.surface_changed.connect(self.meshing_panel.set_surface)
-        self.session.surface_changed.connect(self.cfd_panel.set_surface)
-        self.session.summary_changed.connect(self.import_panel.set_summary)
-        self.session.validation_changed.connect(self.validation_panel.set_report)
-        self.session.validation_changed.connect(self.meshing_panel.set_validation)
-        self.session.openings_changed.connect(self.openings_panel.set_openings)
-        self.session.openings_changed.connect(self.vtk_view.set_openings)
-        self.session.boundaries_changed.connect(self.boundary_panel.set_surface)
-        self.session.boundaries_changed.connect(self.vtk_view.update_boundary_metadata)
-        self.session.boundaries_changed.connect(self._update_project_surface)
-        self.session.boundaries_changed.connect(self.cfd_panel.set_surface)
-        self.session.cfd_setup_changed.connect(self.cfd_panel.set_setup)
-        self.session.cfd_result_changed.connect(self._restore_project_cfd_result)
-        self.session.length_unit_changed.connect(self._update_length_unit)
-        self.session.project_resource_warning.connect(
-            self._handle_project_resource_warning
-        )
-        self.session.cut_undo_available_changed.connect(self._set_cut_undo_available)
-        self.session.remesh_undo_available_changed.connect(
-            self.remesh_panel.set_undo_available
-        )
-        self.session.surface_remeshed.connect(self.remesh_panel.set_result)
-        self.session.mesh_generated.connect(self.meshing_panel.set_generated_summary)
-        self.session.mesh_generated.connect(self._update_project_mesh)
-        self.session.mesh_generated.connect(self.cfd_panel.set_mesh_summary)
-        self.boundary_panel.selection_changed.connect(
-            self.vtk_view.set_selected_boundary
-        )
-        self.boundary_panel.selection_changed.connect(
-            self._sync_project_boundary_selection
-        )
-        self.boundary_panel.update_requested.connect(self.update_boundary)
-        self.session.status_message.connect(self._show_status_message)
+        session_id = id(self.session)
+        if session_id in self._session_connection_handles:
+            return
+        self._session_connection_handles[session_id] = [
+            signal.connect(slot)
+            for signal, slot in self._session_connections(self.session)
+        ]
+
+    def _disconnect_session(self, session: StudioSession) -> None:
+        """Detach shared controls before activating another session."""
+
+        for connection in self._session_connection_handles.pop(id(session), []):
+            QObject.disconnect(connection)
 
     def _connect_cfd_job(self) -> None:
         self.cfd_job.progress_received.connect(self._handle_cfd_progress)
@@ -1748,13 +2199,11 @@ class MainWindow(QMainWindow):
         self.undo_cut_action.setEnabled(available and not self.vtk_view.cut_active)
 
     def _apply_import_settings(self, path: str, length_unit: str) -> None:
-        """Load a new source or apply unit metadata to the current source."""
+        """Create a workspace for a new source or update the current unit."""
 
         source_path = Path(path).expanduser().resolve()
         if self.session.source_path == source_path and self.session.surface is not None:
             self.change_length_unit(length_unit)
-            return
-        if not self._confirm_discard_changes("loading another surface"):
             return
         self.load_surface(str(source_path), length_unit)
 
@@ -1823,16 +2272,14 @@ class MainWindow(QMainWindow):
         self._clear_project_cfd_result()
 
     def _choose_surface(self) -> None:
-        if not self._confirm_discard_changes("opening another surface"):
-            return
         dialog = QFileDialog(
             self,
-            "Open surface or volume mesh",
+            "Open surfaces or volume meshes",
             "",
             "Geometry files (*.stl *.ply *.msh);;STL files (*.stl);;"
             "PLY files (*.ply);;Gmsh meshes (*.msh);;All files (*)",
         )
-        dialog.setFileMode(QFileDialog.FileMode.ExistingFile)
+        dialog.setFileMode(QFileDialog.FileMode.ExistingFiles)
         dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptOpen)
         _configure_file_dialog(dialog)
         accepted = dialog.exec() == QDialog.DialogCode.Accepted
@@ -1840,30 +2287,27 @@ class MainWindow(QMainWindow):
         dialog.deleteLater()
         if not accepted:
             return
-        path = selected_files[0] if selected_files else ""
-        if path:
-            self.import_panel.set_source_path(path)
-            self.load_surface(path, self.import_panel.length_unit)
+        if selected_files:
+            self.load_surfaces(selected_files, self.import_panel.length_unit)
 
     def _choose_project(self) -> None:
         """Choose and restore an existing femx-studio project archive."""
 
-        if not self._confirm_discard_changes("opening another project"):
-            return
         dialog = QFileDialog(
             self,
-            "Open project",
+            "Open projects",
             "",
             f"femx-studio projects (*{PROJECT_EXTENSION});;All files (*)",
         )
-        dialog.setFileMode(QFileDialog.FileMode.ExistingFile)
+        dialog.setFileMode(QFileDialog.FileMode.ExistingFiles)
         dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptOpen)
         _configure_file_dialog(dialog)
         accepted = dialog.exec() == QDialog.DialogCode.Accepted
         selected_files = dialog.selectedFiles() if accepted else []
         dialog.deleteLater()
-        if accepted and selected_files:
-            self.open_project(selected_files[0])
+        if accepted:
+            for selected_file in selected_files:
+                self.open_project(selected_file)
 
     def _choose_cfd_flow_result(self) -> None:
         """Choose an XDMF trajectory without requiring job metadata."""
@@ -2125,7 +2569,12 @@ class MainWindow(QMainWindow):
         )
         self._show_status_message(f"CFD completed: {result.flow_path}")
 
-    def _restore_project_cfd_result(self, reference: object) -> None:
+    def _restore_project_cfd_result(
+        self,
+        reference: object,
+        *,
+        visible: bool = True,
+    ) -> None:
         """Load a completed external result associated with the active project."""
 
         if not isinstance(reference, CfdResultReference):
@@ -2141,11 +2590,19 @@ class MainWindow(QMainWindow):
             return
         try:
             if reference.flow_path is not None:
-                self._display_cfd_flow(reference.flow_path, reference.view)
+                self._display_cfd_flow(
+                    reference.flow_path,
+                    reference.view,
+                    visible=visible,
+                )
             else:
                 assert reference.result_directory is not None
                 result = load_cfd_result(reference.result_directory)
-                self._display_cfd_flow(result.flow_path, reference.view)
+                self._display_cfd_flow(
+                    result.flow_path,
+                    reference.view,
+                    visible=visible,
+                )
         except Exception as error:
             self._show_missing_cfd_result(reference, str(error))
 
@@ -2167,6 +2624,7 @@ class MainWindow(QMainWindow):
         self.cfd_results_item.addChild(self.cfd_result_item)
         self.cfd_results_item.setExpanded(True)
         self.cfd_panel.set_error(detail)
+        self._sync_active_workspace_state()
         self._show_status_message(detail)
         self.activity_toggle.setChecked(True)
 
@@ -2174,6 +2632,8 @@ class MainWindow(QMainWindow):
         self,
         flow_path: str | Path,
         state: CfdResultViewState,
+        *,
+        visible: bool = True,
     ) -> None:
         """Display one XDMF trajectory and restore its visualization controls."""
 
@@ -2201,7 +2661,10 @@ class MainWindow(QMainWindow):
             CfdPanelPage.RESULTS.value,
         )
         self.cfd_result_item.setData(0, _CFD_RESULT_VISIBILITY_ROLE, True)
-        self.cfd_result_item.setCheckState(0, Qt.CheckState.Checked)
+        self.cfd_result_item.setCheckState(
+            0,
+            Qt.CheckState.Checked if visible else Qt.CheckState.Unchecked,
+        )
         self.cfd_result_item.setToolTip(0, str(path))
         self.cfd_results_item.addChild(self.cfd_result_item)
         self.cfd_item.setExpanded(True)
@@ -2212,7 +2675,8 @@ class MainWindow(QMainWindow):
             if self.session.surface is not None
             else "m"
         )
-        self._set_active_geometry_layer_visible(False)
+        if visible:
+            self._set_active_geometry_layer_visible(False)
         self.vtk_view.set_flow_result(flow, length_unit)
         self.vtk_view.set_flow_component(state.velocity_component)
         self._sync_cfd_automatic_color_range()
@@ -2229,8 +2693,10 @@ class MainWindow(QMainWindow):
             state.color_range_minimum,
             state.color_range_maximum,
         )
+        self.vtk_view.set_flow_visible(visible)
         self.cfd_flow_series = series
         self.cfd_panel.set_result_times(series.times, selected_index)
+        self._sync_active_workspace_state()
         self._show_status_message(f"Loaded CFD result: {path}")
 
     def open_cfd_flow_result(self, path: str | Path) -> bool:
@@ -2244,6 +2710,15 @@ class MainWindow(QMainWindow):
                     flow_path,
                     self.cfd_panel.result_view_state,
                 )
+            elif self._active_workspace is not None:
+                self._active_workspace.standalone_cfd_result = CfdResultReference(
+                    job_directory=None,
+                    result_directory=None,
+                    view=self.cfd_panel.result_view_state,
+                    flow_path=flow_path,
+                )
+                self.project_root_item.setText(0, flow_path.stem)
+                self.project_root_item.setToolTip(0, str(flow_path))
         except Exception as error:
             self._show_status_message("Could not open CFD result")
             QMessageBox.critical(self, "Could not open CFD result", str(error))
@@ -2308,6 +2783,17 @@ class MainWindow(QMainWindow):
     def _sync_cfd_result_view_state(self) -> None:
         if self.session.cfd_result is not None:
             self.session.update_cfd_result_view(self.cfd_panel.result_view_state)
+        elif (
+            self._active_workspace is not None
+            and self._active_workspace.standalone_cfd_result is not None
+        ):
+            reference = self._active_workspace.standalone_cfd_result
+            self._active_workspace.standalone_cfd_result = CfdResultReference(
+                job_directory=None,
+                result_directory=None,
+                view=self.cfd_panel.result_view_state,
+                flow_path=reference.flow_path,
+            )
 
     def _sync_cfd_automatic_color_range(self) -> None:
         self.cfd_panel.set_automatic_color_range(*self.vtk_view.flow_automatic_range)
@@ -2322,18 +2808,38 @@ class MainWindow(QMainWindow):
         self._show_status_message("CFD run canceled")
 
     def load_surface(self, path: str, length_unit: str = "m") -> bool:
-        """Load a surface or volume mesh without terminating the GUI."""
+        """Import a surface into its own workspace without replacing others."""
 
         if self.vtk_view.cut_active:
             self.vtk_view.cancel_plane_cut()
             self._set_cut_task_active(False)
+        workspace: _WorkspaceState | None = None
+        previous: _WorkspaceState | None = None
         try:
+            workspace, previous = self._workspace_for_new_document()
             self.session.load_surface(path, length_unit)
         except Exception as error:  # GUI boundary: preserve the previous valid session
+            if workspace is not None:
+                self._remove_failed_workspace(workspace, previous)
             self._show_status_message("Geometry import failed")
             QMessageBox.critical(self, "Could not open geometry", str(error))
             return False
+        self._sync_active_workspace_state()
+        self._sync_workspace_overlays()
         return True
+
+    def load_surfaces(
+        self,
+        paths: list[str] | tuple[str, ...],
+        length_unit: str = "m",
+    ) -> int:
+        """Import every selected geometry and return the success count."""
+
+        loaded = 0
+        for path in paths:
+            if self.load_surface(path, length_unit):
+                loaded += 1
+        return loaded
 
     def load_stl(self, path: str, length_unit: str = "m") -> bool:
         """Backward-compatible alias for :meth:`load_surface`."""
@@ -2367,17 +2873,24 @@ class MainWindow(QMainWindow):
         return self.save_project(target) if target is not None else False
 
     def open_project(self, path: str | Path) -> bool:
-        """Restore a project and report format or I/O errors in the GUI."""
+        """Restore a project into a new independently selectable workspace."""
 
         if self.vtk_view.cut_active:
             self.vtk_view.cancel_plane_cut()
             self._set_cut_task_active(False)
+        workspace: _WorkspaceState | None = None
+        previous: _WorkspaceState | None = None
         try:
+            workspace, previous = self._workspace_for_new_document()
             self.session.load_project(path)
         except Exception as error:
+            if workspace is not None:
+                self._remove_failed_workspace(workspace, previous)
             self._show_status_message("Project open failed")
             QMessageBox.critical(self, "Could not open project", str(error))
             return False
+        self._sync_active_workspace_state()
+        self._sync_workspace_overlays()
         return True
 
     def detect_openings(self) -> bool:
@@ -2402,7 +2915,9 @@ class MainWindow(QMainWindow):
             return False
         self._set_cut_task_active(True)
         self.undo_cut_action.setEnabled(False)
-        self._show_status_message("Drag or rotate the plane, then apply the cut")
+        self._show_status_message(
+            "Position the plane, select intersection contours, then apply the cut"
+        )
         return True
 
     def flip_plane_cut_side(self) -> bool:
@@ -2422,10 +2937,12 @@ class MainWindow(QMainWindow):
             return False
         try:
             origin, normal, keep_positive = self.vtk_view.plane_cut_parameters()
+            selected_candidate_points = self.vtk_view.plane_cut_candidate_points()
             self.session.apply_plane_cut(
                 origin,
                 normal,
                 keep_positive=keep_positive,
+                selected_candidate_points=selected_candidate_points,
             )
         except Exception as error:
             self._show_status_message("Plane cut failed")
@@ -2563,8 +3080,16 @@ class MainWindow(QMainWindow):
             if choice != QMessageBox.StandardButton.Yes:
                 event.ignore()
                 return
-        if self.isVisible() and not self._confirm_discard_changes("closing"):
-            event.ignore()
-            return
+            self.cfd_job.stop_and_wait()
+        if self.isVisible():
+            for workspace in tuple(self._workspaces):
+                if not workspace.session.is_dirty:
+                    continue
+                if workspace is not self._active_workspace:
+                    self._activate_workspace(workspace)
+                    self.project_tree.setCurrentItem(workspace.root_item)
+                if not self._confirm_discard_changes("closing"):
+                    event.ignore()
+                    return
         self.cfd_job.stop_and_wait()
         super().closeEvent(event)

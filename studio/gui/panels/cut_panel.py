@@ -21,12 +21,16 @@ class CutPanel(QWidget):
     flip_requested = Signal()
     apply_requested = Signal()
     cancel_requested = Signal()
+    select_all_requested = Signal()
+    clear_selection_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("cutPanel")
         self._surface_available = False
         self._normal_side_selected = True
+        self._candidate_count = 0
+        self._selected_candidate_count = 0
 
         self.idle_widget = QWidget()
         self.idle_widget.setObjectName("cutIdleState")
@@ -59,7 +63,9 @@ class CutPanel(QWidget):
         editor_layout.setContentsMargins(0, 0, 0, 0)
         editor_layout.setSpacing(6)
 
-        self.editor_status = QLabel("Drag or rotate the plane in the 3D view")
+        self.editor_status = QLabel(
+            "Drag or rotate the plane, then click contours to toggle cuts"
+        )
         self.editor_status.setObjectName("cutStatus")
         self.editor_status.setWordWrap(True)
         side_label = QLabel("Kept side")
@@ -93,6 +99,32 @@ class CutPanel(QWidget):
         side_buttons.addWidget(self.opposite_side_button)
         side_buttons.addStretch(1)
 
+        intersections_label = QLabel("Cut intersections")
+        intersections_label.setObjectName("fieldLabel")
+        self.intersections_status = QLabel(
+            "Move the plane to find selectable intersections"
+        )
+        self.intersections_status.setObjectName("cutStatus")
+        self.intersections_status.setWordWrap(True)
+        self.select_all_button = QPushButton("Select all")
+        self.select_all_button.setSizePolicy(
+            QSizePolicy.Policy.Maximum,
+            QSizePolicy.Policy.Fixed,
+        )
+        self.select_all_button.clicked.connect(self.select_all_requested)
+        self.clear_selection_button = QPushButton("Clear")
+        self.clear_selection_button.setSizePolicy(
+            QSizePolicy.Policy.Maximum,
+            QSizePolicy.Policy.Fixed,
+        )
+        self.clear_selection_button.clicked.connect(self.clear_selection_requested)
+        selection_buttons = QHBoxLayout()
+        selection_buttons.setContentsMargins(0, 0, 0, 0)
+        selection_buttons.setSpacing(7)
+        selection_buttons.addWidget(self.select_all_button)
+        selection_buttons.addWidget(self.clear_selection_button)
+        selection_buttons.addStretch(1)
+
         self.apply_button = QPushButton("Apply")
         self.apply_button.setObjectName("applyPlaneCutButton")
         self.apply_button.setSizePolicy(
@@ -120,6 +152,9 @@ class CutPanel(QWidget):
         editor_layout.addLayout(action_buttons)
         editor_layout.addWidget(side_label)
         editor_layout.addLayout(side_buttons)
+        editor_layout.addWidget(intersections_label)
+        editor_layout.addWidget(self.intersections_status)
+        editor_layout.addLayout(selection_buttons)
 
         layout = QVBoxLayout(self)
         layout.addWidget(self.idle_widget)
@@ -132,6 +167,7 @@ class CutPanel(QWidget):
         """Restore the no-surface plane-cut state."""
 
         self._surface_available = False
+        self.set_cut_candidates(0, 0)
         self.set_active(False)
 
     def set_active(self, active: bool) -> None:
@@ -145,6 +181,34 @@ class CutPanel(QWidget):
             return
         self._normal_side_selected = True
         self.normal_side_button.setChecked(True)
+        self._update_candidate_controls()
+
+    def set_cut_candidates(self, total: int, selected: int) -> None:
+        """Show the number of plane intersections and selected cuts."""
+
+        self._candidate_count = max(int(total), 0)
+        self._selected_candidate_count = min(
+            max(int(selected), 0), self._candidate_count
+        )
+        self._update_candidate_controls()
+
+    def _update_candidate_controls(self) -> None:
+        if self._candidate_count == 0:
+            self.intersections_status.setText(
+                "No selectable intersection at the current plane position"
+            )
+        else:
+            self.intersections_status.setText(
+                f"{self._selected_candidate_count} of "
+                f"{self._candidate_count} selected; hover and click a contour "
+                "in the 3D view"
+            )
+        self.apply_button.setEnabled(self._selected_candidate_count > 0)
+        self.select_all_button.setEnabled(
+            self._candidate_count > 0
+            and self._selected_candidate_count < self._candidate_count
+        )
+        self.clear_selection_button.setEnabled(self._selected_candidate_count > 0)
 
     def _side_selected(self, button_id: int) -> None:
         normal_side = bool(button_id)

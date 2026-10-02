@@ -68,9 +68,7 @@ def _options_from_arguments(arguments: str) -> tuple[SolverOption, ...]:
 
 
 def coerce_solver_options(
-    values: str
-    | Mapping[str, object]
-    | Iterable[SolverOption | tuple[str, object]],
+    values: str | Mapping[str, object] | Iterable[SolverOption | tuple[str, object]],
 ) -> tuple[SolverOption, ...]:
     """Normalize persisted, legacy, and GUI-owned solver options."""
 
@@ -230,9 +228,7 @@ class CfdSetup:
         if any(condition.value < 0.0 for condition in velocities):
             return "Velocity values must be zero or positive"
         positive_velocities = tuple(
-            condition
-            for condition in velocities
-            if condition.value > 0.0
+            condition for condition in velocities if condition.value > 0.0
         )
         if not positive_velocities:
             return "Set one positive velocity boundary"
