@@ -141,7 +141,7 @@ def test_main_window_loads_stl_and_updates_workflow_panels(
     assert window.height() <= available.height()
     assert available.contains(window.geometry().center())
     assert not window.fit_action.isEnabled()
-    assert window.load_stl(str(path), "cm")
+    assert window.load_surface(str(path), "cm")
 
     assert window.vtk_view.surface is window.session.surface
     assert window.fit_action.isEnabled()
@@ -544,8 +544,7 @@ def test_main_window_compares_and_activates_geometry_history_entry(
     window = MainWindow()
     qtbot.addWidget(window)
     assert window.load_surface(str(source_path), "m")
-    source = window.session.source_surface
-    assert source is not None
+    source = window.session.geometry_revision("geometry-0000").surface
 
     window.session.apply_plane_cut(
         origin=(0.0, 0.0, 1.0),
@@ -578,7 +577,7 @@ def test_main_window_compares_and_activates_geometry_history_entry(
     window.import_panel.activate_button.click()
 
     assert window.session.surface is source
-    assert window.session.surface_is_source
+    assert window.session.active_geometry_revision_id == "geometry-0000"
     assert len(window.session.geometry_history) == 2
     assert not window.import_panel.activate_button.isEnabled()
     assert window._geometry_tree_items["geometry-0000"].text(0) == "Source [Active]"
@@ -978,7 +977,7 @@ def test_main_window_keeps_project_open_when_saved_cfd_result_is_missing(
     assert not window.session.is_dirty
 
 
-def test_main_window_uses_black_client_title_bar(qtbot) -> None:
+def test_main_window_uses_custom_client_title_bar(qtbot) -> None:
     window = MainWindow()
     qtbot.addWidget(window)
     window.show()
@@ -1007,7 +1006,7 @@ def test_main_window_uses_black_client_title_bar(qtbot) -> None:
         "Light",
     ]
     assert window.theme_action_group.isExclusive()
-    assert window.theme_actions[StudioTheme.DARK].isChecked()
+    assert window.theme_actions[StudioTheme.LIGHT].isChecked()
     assert (
         window.undo_cut_action.shortcut().matches(
             QKeySequence(QKeySequence.StandardKey.Undo)
@@ -1192,6 +1191,26 @@ def test_main_window_uses_black_client_title_bar(qtbot) -> None:
     assert not window.mask().contains(QPoint(0, 0))
 
 
+def test_main_window_close_releases_vtk_resources_once(qtbot, monkeypatch) -> None:
+    window = MainWindow()
+    qtbot.addWidget(window)
+    finalize_calls = []
+    original_finalize = window.vtk_view.vtk_widget.Finalize
+
+    def finalize() -> None:
+        finalize_calls.append(None)
+        original_finalize()
+
+    monkeypatch.setattr(window.vtk_view.vtk_widget, "Finalize", finalize)
+
+    assert window.close()
+    assert window.vtk_view._shutdown_complete
+    assert len(finalize_calls) == 1
+
+    assert window.close()
+    assert len(finalize_calls) == 1
+
+
 def test_file_dialog_uses_compact_monochrome_tool_icons(qtbot) -> None:
     dialog = QFileDialog()
     qtbot.addWidget(dialog)
@@ -1233,18 +1252,22 @@ def test_file_dialog_uses_compact_monochrome_tool_icons(qtbot) -> None:
         QFileIconProvider.IconType.File,
     ):
         images.append(provider.icon(icon_type).pixmap(QSize(14, 14)).toImage())
+    expected_color = dialog.palette().color(QPalette.ColorRole.ButtonText)
     for image in images:
         colors = [
             image.pixelColor(x_coordinate, y_coordinate)
             for x_coordinate in range(image.width())
             for y_coordinate in range(image.height())
-            if image.pixelColor(x_coordinate, y_coordinate).alpha() > 0
+            if image.pixelColor(x_coordinate, y_coordinate).alpha() >= 128
         ]
         assert colors
         assert all(
-            max(color.red(), color.green(), color.blue())
-            - min(color.red(), color.green(), color.blue())
-            <= 5
+            max(
+                abs(color.red() - expected_color.red()),
+                abs(color.green() - expected_color.green()),
+                abs(color.blue() - expected_color.blue()),
+            )
+            <= 2
             for color in colors
         )
 
@@ -1303,7 +1326,7 @@ def test_vtk_view_maps_multiple_boundary_colors_to_blocks(qtbot) -> None:
     view = VtkSurfaceView()
     qtbot.addWidget(view)
 
-    theme_colors = viewer_colors_for(StudioTheme.DARK)
+    theme_colors = viewer_colors_for(StudioTheme.LIGHT)
     assert view.renderer.GetGradientBackground()
     assert view.renderer.GetBackground() == pytest.approx(theme_colors.background)
     assert view.renderer.GetBackground2() == pytest.approx(theme_colors.background_top)
@@ -1551,7 +1574,7 @@ def test_opening_workflow_updates_overlay_caps_and_boundaries(
 
     window = MainWindow()
     qtbot.addWidget(window)
-    assert window.load_stl(str(path), "mm")
+    assert window.load_surface(str(path), "mm")
 
     assert window.detect_openings()
     assert not window.meshing_panel.generate_button.isEnabled()

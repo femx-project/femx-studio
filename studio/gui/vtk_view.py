@@ -210,6 +210,7 @@ class VtkSurfaceView(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("vtkSurfaceView")
+        self._shutdown_complete = False
 
         self.vtk_widget = _VisibleCursorQVTKRenderWindowInteractor(self)
         self.vtk_widget.setCursor(Qt.CursorShape.ArrowCursor)
@@ -446,7 +447,10 @@ class VtkSurfaceView(QWidget):
         self.cut_widget.SetInteractor(self.interactor)
         self.cut_widget.SetDefaultRenderer(self.renderer)
         self.cut_widget.SetRepresentation(self.cut_representation)
-        self.cut_widget.AddObserver(vtkCommand.InteractionEvent, self._move_cut_plane)
+        self.cut_widget.AddObserver(
+            vtkCommand.InteractionEvent,
+            self._move_cut_plane,
+        )
         self.cut_widget.AddObserver(
             vtkCommand.EndInteractionEvent,
             self._finish_moving_cut_plane,
@@ -1717,9 +1721,25 @@ class VtkSurfaceView(QWidget):
         )
         self._render_if_visible()
 
-    def closeEvent(self, event) -> None:  # noqa: N802, ANN001
+    def shutdown(self) -> None:
+        """Release VTK resources and callback references exactly once."""
+
+        if self._shutdown_complete:
+            return
+        self._shutdown_complete = True
+
         self.cut_widget.Off()
         self.flow_slice_widget.Off()
+        self.flow_scalar_bar_widget.Off()
         self.orientation_widget.SetEnabled(False)
+
+        for observed in (self.cut_widget, self.flow_slice_widget, self.interactor):
+            observed.RemoveAllObservers()
+
+        self.renderer.RemoveAllViewProps()
+        self.vtk_widget.GetRenderWindow().RemoveRenderer(self.renderer)
         self.vtk_widget.Finalize()
+
+    def closeEvent(self, event) -> None:  # noqa: N802, ANN001
+        self.shutdown()
         super().closeEvent(event)

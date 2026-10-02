@@ -3,8 +3,6 @@
 Desktop GUI for vascular surface preprocessing, volume-mesh generation, and
 forward CFD execution with femx-cfd.
 
-See [CHANGELOG.md](CHANGELOG.md) for release history.
-
 ## Workflow
 
 1. Open one or more STL/PLY surfaces or tagged Gmsh volume meshes.
@@ -12,16 +10,6 @@ See [CHANGELOG.md](CHANGELOG.md) for release history.
 3. Generate a tetrahedral volume mesh.
 4. Assign CFD boundary conditions and solver settings.
 5. Select a job directory and run femx-cfd.
-
-## Projects
-
-`.femxstudio` projects save the editable geometry history, boundary tags, CFD
-setup, and references to generated meshes and results. Paths are stored relative
-to the project when possible, so keep the project and its mesh and CFD folders
-together when moving a case.
-
-Deleting project history never deletes the original geometry, mesh, XDMF/HDF5,
-or CFD job-directory files.
 
 ## Development setup
 

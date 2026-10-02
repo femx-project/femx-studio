@@ -43,7 +43,7 @@ def test_load_stl_publishes_complete_session_state(tmp_path: Path) -> None:
     summary_spy = QSignalSpy(session.summary_changed)
     validation_spy = QSignalSpy(session.validation_changed)
 
-    surface = session.load_stl(path, "mm")
+    surface = session.load_surface(path, "mm")
 
     assert session.source_path == path.resolve()
     assert session.surface is surface
@@ -320,7 +320,7 @@ def test_detects_and_caps_openings_as_one_session_transition(
     assert writer.Write() == 1
 
     session = StudioSession()
-    session.load_stl(path, "mm")
+    session.load_surface(path, "mm")
     openings_spy = QSignalSpy(session.openings_changed)
     surface_spy = QSignalSpy(session.surface_changed)
 
@@ -467,24 +467,22 @@ def test_saves_and_restores_an_edited_project_without_the_source_file(
     assert restored_session.cfd_setup == cfd_setup
     np.testing.assert_allclose(restored.points(), saved_points)
     assert len(restored_session.openings) == 1
-    assert restored_session.source_surface is not None
+    restored_source = restored_session.geometry_revision("geometry-0000").surface
     np.testing.assert_allclose(
-        restored_session.source_surface.points(),
+        restored_source.points(),
         source_points,
     )
-    assert restored_session.source_surface.boundaries == source_boundaries
-    assert restored_session.can_revert_to_source
+    assert restored_source.boundaries == source_boundaries
 
     capped = restored_session.cap_detected_openings()
     created_id = capped.created_boundary_ids[0]
     assert capped.surface.boundaries[created_id].source is BoundarySource.CUT
 
-    reverted = restored_session.revert_to_source()
+    reverted = restored_session.activate_geometry_revision("geometry-0000")
 
     np.testing.assert_allclose(reverted.points(), source_points)
     assert reverted.boundaries == source_boundaries
-    assert restored_session.surface_is_source
-    assert not restored_session.can_revert_to_source
+    assert restored_session.active_geometry_revision_id == "geometry-0000"
     assert restored_session.is_dirty
 
 
@@ -507,7 +505,7 @@ def test_switching_history_hides_and_restores_revision_resources(
     assert session.volume_mesh_summary is None
     assert result_spy.at(0) == [None]
 
-    reverted = session.revert_to_source()
+    reverted = session.activate_geometry_revision("geometry-0000")
 
     assert reverted is source
     assert session.volume_mesh_reference is not None
@@ -666,7 +664,6 @@ def test_deleting_source_clears_session_without_deleting_external_files(
     assert session.source_path is None
     assert session.project_path is None
     assert session.surface is None
-    assert session.source_surface is None
     assert session.geometry_history == ()
     assert session.active_geometry_revision_id is None
     assert session.summary is None

@@ -2,9 +2,9 @@ import json
 import zipfile
 from pathlib import Path
 
+import pytest
+
 from studio.model import (
-    BoundarySource,
-    CfdBoundaryConditionKind,
     CfdSetup,
     GeometryRevision,
     SolverOption,
@@ -12,6 +12,7 @@ from studio.model import (
 from studio.project import (
     CfdResultReference,
     CfdResultViewState,
+    ProjectFormatError,
     VolumeMeshReference,
     load_project,
     save_project,
@@ -19,60 +20,24 @@ from studio.project import (
 from tests.helpers import capped_cylinder_surface
 
 
-def test_loads_version_one_boundary_types_as_cfd_assignments(
-    tmp_path: Path,
+def _save_current_project(
+    path: Path,
+    *,
+    cfd_setup: CfdSetup | None = None,
+    volume_mesh: VolumeMeshReference | None = None,
+    cfd_result: CfdResultReference | None = None,
 ) -> None:
-    current_path = tmp_path / "current.femxstudio"
-    legacy_path = tmp_path / "legacy.femxstudio"
-    save_project(current_path, capped_cylinder_surface(), None, ())
-
-    with zipfile.ZipFile(current_path) as current:
-        manifest = json.loads(current.read("manifest.json"))
-        surface = current.read("surface.vtp")
-    manifest["version"] = 1
-    manifest.pop("cfd_setup")
-    manifest.pop("source_surface", None)
-    manifest.pop("geometry_history", None)
-    legacy_kinds = {0: "wall", 1: "inlet", 2: "outlet"}
-    for boundary in manifest["boundaries"]:
-        boundary["kind"] = legacy_kinds[boundary["boundary_id"]]
-        if boundary["boundary_id"] == 0:
-            boundary["source"] = "wall"
-    with zipfile.ZipFile(legacy_path, "w", zipfile.ZIP_DEFLATED) as legacy:
-        legacy.writestr("manifest.json", json.dumps(manifest))
-        legacy.writestr("surface.vtp", surface)
-
-    project = load_project(legacy_path)
-    conditions = project.cfd_setup.conditions_by_id()
-
-    assert project.surface.boundaries[0].source is BoundarySource.IMPORTED_SURFACE
-    assert conditions[0].kind is CfdBoundaryConditionKind.NO_SLIP
-    assert conditions[1].kind is CfdBoundaryConditionKind.VELOCITY_INLET
-    assert conditions[2].kind is CfdBoundaryConditionKind.PRESSURE
-
-
-def test_promotes_version_five_surface_to_current_history_without_source(
-    tmp_path: Path,
-) -> None:
-    current_path = tmp_path / "current.femxstudio"
-    legacy_path = tmp_path / "legacy-v5.femxstudio"
-    save_project(current_path, capped_cylinder_surface(), None, ())
-
-    with zipfile.ZipFile(current_path) as current:
-        manifest = json.loads(current.read("manifest.json"))
-        surface = current.read("surface.vtp")
-    manifest["version"] = 5
-    manifest.pop("source_surface", None)
-    with zipfile.ZipFile(legacy_path, "w", zipfile.ZIP_DEFLATED) as legacy:
-        legacy.writestr("manifest.json", json.dumps(manifest))
-        legacy.writestr("surface.vtp", surface)
-
-    project = load_project(legacy_path)
-
-    assert project.surface.num_triangles > 0
-    assert project.source_surface is None
-    assert not project.surface_is_source
-    assert [revision.label for revision in project.geometry_history] == ["Current"]
+    surface = capped_cylinder_surface()
+    revision = GeometryRevision("geometry-0000", "Source", "source", surface)
+    save_project(
+        path,
+        source_path=None,
+        cfd_setup=cfd_setup or CfdSetup(),
+        geometry_history=(revision,),
+        active_geometry_revision_id=revision.revision_id,
+        volume_mesh=volume_mesh,
+        cfd_result=cfd_result,
+    )
 
 
 def test_round_trips_named_solver_options(tmp_path: Path) -> None:
@@ -85,17 +50,32 @@ def test_round_trips_named_solver_options(tmp_path: Path) -> None:
         ),
     )
 
-    save_project(
-        project_path,
-        capped_cylinder_surface(),
-        None,
-        (),
-        setup,
-    )
+    _save_current_project(project_path, cfd_setup=setup)
     restored = load_project(project_path)
 
     assert restored.cfd_setup.solver_backend == "resolve-cuda"
     assert restored.cfd_setup.resolve_options == setup.resolve_options
+
+
+def test_rejects_noncurrent_project_format(tmp_path: Path) -> None:
+    project_path = tmp_path / "old-format.femxstudio"
+    replacement_path = tmp_path / "replacement.femxstudio"
+    _save_current_project(project_path)
+    with zipfile.ZipFile(project_path) as archive:
+        contents = {name: archive.read(name) for name in archive.namelist()}
+    manifest = json.loads(contents["manifest.json"])
+    manifest["version"] = 7
+    contents["manifest.json"] = json.dumps(manifest).encode("utf-8")
+    with zipfile.ZipFile(
+        replacement_path,
+        "w",
+        zipfile.ZIP_DEFLATED,
+    ) as archive:
+        for name, content in contents.items():
+            archive.writestr(name, content)
+
+    with pytest.raises(ProjectFormatError, match="requires version 8"):
+        load_project(replacement_path)
 
 
 def test_round_trips_portable_external_mesh_and_cfd_result_paths(
@@ -123,21 +103,28 @@ def test_round_trips_portable_external_mesh_and_cfd_result_paths(
         slice_context_visible=False,
     )
 
-    save_project(
+    _save_current_project(
         project_path,
-        capped_cylinder_surface(),
-        None,
-        (),
-        volume_mesh=VolumeMeshReference(mesh_path, target_size=0.0015),
-        cfd_result=CfdResultReference(job_directory, result_directory, view),
+        volume_mesh=VolumeMeshReference(
+            mesh_path,
+            target_size=0.0015,
+            geometry_revision_id="geometry-0000",
+        ),
+        cfd_result=CfdResultReference(
+            job_directory,
+            result_directory,
+            view,
+            geometry_revision_id="geometry-0000",
+        ),
     )
 
     with zipfile.ZipFile(project_path) as archive:
         manifest = json.loads(archive.read("manifest.json"))
-    assert manifest["version"] == 7
+    assert manifest["version"] == 8
     assert manifest["volume_mesh"] == {
         "path": "mesh/volume.msh",
         "target_size": 0.0015,
+        "geometry_revision_id": "geometry-0000",
     }
     assert manifest["cfd_result"]["job_directory"] == "cfd/run-001"
     assert manifest["cfd_result"]["result_directory"] == "cfd/run-001/result"
@@ -150,11 +137,13 @@ def test_round_trips_portable_external_mesh_and_cfd_result_paths(
     assert restored.volume_mesh == VolumeMeshReference(
         moved_workspace / "mesh" / "volume.msh",
         target_size=0.0015,
+        geometry_revision_id="geometry-0000",
     )
     assert restored.cfd_result == CfdResultReference(
         moved_workspace / "cfd" / "run-001",
         moved_workspace / "cfd" / "run-001" / "result",
         view,
+        geometry_revision_id="geometry-0000",
     )
 
 
@@ -172,12 +161,15 @@ def test_round_trips_direct_xdmf_result_path(tmp_path: Path) -> None:
         slice_position=0.6,
     )
 
-    save_project(
+    _save_current_project(
         project_path,
-        capped_cylinder_surface(),
-        None,
-        (),
-        cfd_result=CfdResultReference(None, None, view, flow_path=result_path),
+        cfd_result=CfdResultReference(
+            None,
+            None,
+            view,
+            flow_path=result_path,
+            geometry_revision_id="geometry-0000",
+        ),
     )
 
     with zipfile.ZipFile(project_path) as archive:
@@ -196,36 +188,8 @@ def test_round_trips_direct_xdmf_result_path(tmp_path: Path) -> None:
         None,
         view,
         flow_path=moved_workspace / "cfd" / "flow.xdmf",
+        geometry_revision_id="geometry-0000",
     )
-
-
-def test_round_trips_archived_source_surface_independently_of_current_surface(
-    tmp_path: Path,
-) -> None:
-    project_path = tmp_path / "source-surface.femxstudio"
-    source = capped_cylinder_surface(resolution=8)
-    current = capped_cylinder_surface(resolution=12)
-
-    save_project(
-        project_path,
-        current,
-        tmp_path / "missing-source.stl",
-        (),
-        source_surface=source,
-        surface_is_source=False,
-    )
-
-    with zipfile.ZipFile(project_path) as archive:
-        manifest = json.loads(archive.read("manifest.json"))
-        assert "source_surface.vtp" in archive.namelist()
-    restored = load_project(project_path)
-
-    assert manifest["geometry_history"]["active_revision_id"] == "geometry-0001"
-    assert restored.surface.num_triangles == current.num_triangles
-    assert restored.source_surface is not None
-    assert restored.source_surface.num_triangles == source.num_triangles
-    assert restored.source_surface.boundaries == source.boundaries
-    assert not restored.surface_is_source
 
 
 def test_round_trips_every_geometry_history_revision(tmp_path: Path) -> None:
@@ -241,16 +205,15 @@ def test_round_trips_every_geometry_history_revision(tmp_path: Path) -> None:
 
     save_project(
         project_path,
-        current,
-        None,
-        (),
+        source_path=None,
+        cfd_setup=CfdSetup(),
         geometry_history=history,
         active_geometry_revision_id="geometry-0002",
     )
 
     with zipfile.ZipFile(project_path) as archive:
         manifest = json.loads(archive.read("manifest.json"))
-        assert "source_surface.vtp" in archive.namelist()
+        assert "geometry_history/0000.vtp" in archive.namelist()
         assert "geometry_history/0001.vtp" in archive.namelist()
     restored = load_project(project_path)
 

@@ -2841,11 +2841,6 @@ class MainWindow(QMainWindow):
                 loaded += 1
         return loaded
 
-    def load_stl(self, path: str, length_unit: str = "m") -> bool:
-        """Backward-compatible alias for :meth:`load_surface`."""
-
-        return self.load_surface(path, length_unit)
-
     def save_project(self, path: str | Path | None = None) -> bool:
         """Save to the active project path, prompting when none exists."""
 
@@ -3092,4 +3087,5 @@ class MainWindow(QMainWindow):
                     event.ignore()
                     return
         self.cfd_job.stop_and_wait()
+        self.vtk_view.shutdown()
         super().closeEvent(event)

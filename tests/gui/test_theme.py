@@ -14,12 +14,10 @@ from PySide6.QtWidgets import (
 
 from studio.gui.main_window import _ConnectedProjectTreeStyle
 from studio.gui.theme import (
-    DARK_STYLE_SHEET,
-    LIGHT_STYLE_SHEET,
     StudioTheme,
-    apply_dark_theme,
     apply_theme,
     coerce_theme,
+    style_sheet_for,
     viewer_colors_for,
 )
 
@@ -28,7 +26,7 @@ def test_dark_theme_sets_fusion_palette_and_widget_styles(qapp) -> None:
     previous_palette = qapp.palette()
     previous_style_sheet = qapp.styleSheet()
     try:
-        apply_dark_theme(qapp)
+        apply_theme(qapp, StudioTheme.DARK)
 
         palette = qapp.palette()
         assert palette.color(QPalette.ColorRole.Window).name() == "#070707"
@@ -52,7 +50,7 @@ def test_dark_theme_sets_fusion_palette_and_widget_styles(qapp) -> None:
             qapp.styleSheet()
         )
         assert "border-radius: 12px" in qapp.styleSheet()
-        assert qapp.styleSheet() == DARK_STYLE_SHEET
+        assert qapp.styleSheet() == style_sheet_for(StudioTheme.DARK)
     finally:
         qapp.setPalette(previous_palette)
         qapp.setStyleSheet(previous_style_sheet)
@@ -76,7 +74,7 @@ def test_dark_theme_sets_fusion_palette_and_widget_styles(qapp) -> None:
             "#202020",
             "#ff9f43",
             "checkbox-check-white.svg",
-            DARK_STYLE_SHEET,
+            style_sheet_for(StudioTheme.DARK),
         ),
         (
             StudioTheme.LIGHT,
@@ -85,7 +83,7 @@ def test_dark_theme_sets_fusion_palette_and_widget_styles(qapp) -> None:
             "#d4d6d8",
             "#ff9f43",
             "checkbox-check-black.svg",
-            LIGHT_STYLE_SHEET,
+            style_sheet_for(StudioTheme.LIGHT),
         ),
     ),
 )
@@ -121,9 +119,9 @@ def test_named_themes_apply_coordinated_palettes(
         qapp.setStyleSheet(previous_style_sheet)
 
 
-def test_invalid_saved_theme_falls_back_to_dark() -> None:
-    assert coerce_theme("retired-theme") is StudioTheme.DARK
-    assert coerce_theme("black_and_white") is StudioTheme.DARK
+def test_invalid_saved_theme_falls_back_to_light() -> None:
+    assert coerce_theme("retired-theme") is StudioTheme.LIGHT
+    assert coerce_theme("black_and_white") is StudioTheme.LIGHT
 
 
 @pytest.mark.parametrize(
