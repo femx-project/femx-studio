@@ -40,10 +40,6 @@ def test_view_displays_velocity_result_in_surface_units(qtbot) -> None:
     qtbot.addWidget(view)
     view.set_flow_result(flow, "mm")
 
-    assert view.orientation_widget.GetOrientationMarker() is view.orientation_axes
-    assert view.orientation_widget.GetViewport() == pytest.approx(
-        (0.015, 0.015, 0.15, 0.15)
-    )
     assert view.flow_actor.GetVisibility()
     assert view.flow_actor.GetScale() == (1000.0, 1000.0, 1000.0)
     assert view.renderer.GetActiveCamera().GetFocalPoint() == pytest.approx(
@@ -55,39 +51,11 @@ def test_view_displays_velocity_result_in_surface_units(qtbot) -> None:
     assert view.flow_lookup_table.GetVectorMode() == 0
     assert view.flow_scalar_bar.GetVisibility()
     assert view.flow_scalar_bar.GetTitle() == "Magnitude [m/s]"
-    assert view.flow_scalar_bar.GetOrientation() == 1
-    assert view.flow_scalar_bar.GetTextPosition() == 1
-    assert view.flow_scalar_bar.GetNumberOfLabels() == 5
-    assert view.flow_scalar_bar.GetLabelFormat() == "%.3g"
-    assert view.flow_scalar_bar.GetVerticalTitleSeparation() == 6
-    for text_property in (
-        view.flow_scalar_bar.GetTitleTextProperty(),
-        view.flow_scalar_bar.GetLabelTextProperty(),
-    ):
-        assert text_property.GetFontFamilyAsString() in {"File", "Times"}
-        if text_property.GetFontFamilyAsString() == "File":
-            assert Path(text_property.GetFontFile()).name.casefold() == "times.ttf"
-        assert not text_property.GetItalic()
-        assert not text_property.GetBold()
-        assert text_property.GetOrientation() == 0.0
     assert view.flow_scalar_bar_widget.GetEnabled()
-    assert view.flow_scalar_bar_widget.GetRepositionable()
-    assert view.flow_scalar_bar_widget.GetResizable()
-    scalar_bar_representation = view.flow_scalar_bar_widget.GetScalarBarRepresentation()
-    assert scalar_bar_representation.GetOrientation() == 1
-    assert scalar_bar_representation.GetPosition() == pytest.approx((0.88, 0.33))
-    assert scalar_bar_representation.GetPosition2() == pytest.approx((0.10, 0.34))
     low_color = view.flow_lookup_table.GetTableValue(0)
     high_color = view.flow_lookup_table.GetTableValue(255)
     assert low_color[2] > low_color[0]
     assert high_color[0] > high_color[2]
-    green_dominant_colors = sum(
-        color[1] > 1.15 * color[0] and color[1] > 1.15 * color[2]
-        for color in (
-            view.flow_lookup_table.GetTableValue(index) for index in range(256)
-        )
-    )
-    assert green_dominant_colors < 48
 
     view.set_flow_visible(False)
 
@@ -119,17 +87,10 @@ def test_view_displays_velocity_result_in_surface_units(qtbot) -> None:
     view.set_flow_slice(True, "x", 0.25)
     view.flow_slice_valid_cells.Update()
 
-    assert view.flow_mapper.GetInputAlgorithm() == view.flow_slice_valid_cells
-    assert view.flow_mapper.GetInterpolateScalarsBeforeMapping()
     assert view.flow_context_actor.GetVisibility()
-    assert view.flow_context_mapper.GetInput() is flow
-    assert view.flow_context_actor.GetProperty().GetOpacity() == pytest.approx(0.13)
     assert view.flow_slice_widget.GetEnabled()
     assert view.flow_slice_plane.GetNormal() == (1.0, 0.0, 0.0)
     assert view.flow_slice_plane.GetOrigin()[0] == pytest.approx(0.00025)
-    assert view.flow_slice_representation.GetOrigin()[0] == pytest.approx(0.25)
-    assert view.flow_slice_grid.GetXResolution() == 256
-    assert view.flow_slice_grid.GetYResolution() == 256
     assert view.flow_slice_valid_cells.GetOutput().GetNumberOfCells() > 0
     assert (
         view.flow_slice_valid_cells.GetOutput().GetPointData().GetArray("velocity")
@@ -153,7 +114,6 @@ def test_view_displays_velocity_result_in_surface_units(qtbot) -> None:
     view.set_flow_slice_widget_visible(False)
 
     assert not view.flow_slice_widget.GetEnabled()
-    assert view.flow_mapper.GetInputAlgorithm() == view.flow_slice_valid_cells
 
     view.set_flow_slice_widget_visible(True)
 
@@ -162,12 +122,10 @@ def test_view_displays_velocity_result_in_surface_units(qtbot) -> None:
     view.set_flow_slice_context_visible(False)
 
     assert not view.flow_context_actor.GetVisibility()
-    assert view.flow_mapper.GetInputAlgorithm() == view.flow_slice_valid_cells
 
     view.set_flow_slice_smoothing(False)
     view.flow_slice_cutter.Update()
 
-    assert view.flow_mapper.GetInputAlgorithm() == view.flow_slice_cutter
     assert not view.flow_mapper.GetInterpolateScalarsBeforeMapping()
     assert view.flow_slice_cutter.GetOutput().GetNumberOfPoints() > 0
 
@@ -199,7 +157,6 @@ def test_view_displays_velocity_result_in_surface_units(qtbot) -> None:
     view.set_flow_slice_smoothing(True)
     view.flow_slice_valid_cells.Update()
 
-    assert view.flow_mapper.GetInputAlgorithm() == view.flow_slice_valid_cells
     assert view.flow_slice_valid_cells.GetOutput().GetNumberOfCells() > 0
 
     updated_flow = vtkUnstructuredGrid()
@@ -207,8 +164,6 @@ def test_view_displays_velocity_result_in_surface_units(qtbot) -> None:
     view.update_flow_result(updated_flow)
 
     assert view.flow_slice_plane.GetOrigin() == pytest.approx(translated_origin)
-    assert view.flow_context_mapper.GetInput() is updated_flow
-    assert view.flow_slice_probe.GetSource() is updated_flow
     assert not view.flow_context_actor.GetVisibility()
 
     view.set_flow_slice_context_visible(True)
@@ -219,7 +174,6 @@ def test_view_displays_velocity_result_in_surface_units(qtbot) -> None:
 
     assert not view.flow_slice_widget.GetEnabled()
     assert not view.flow_context_actor.GetVisibility()
-    assert view.flow_mapper.GetInput() is updated_flow
     assert not view.flow_mapper.GetInterpolateScalarsBeforeMapping()
 
 

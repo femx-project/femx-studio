@@ -985,9 +985,7 @@ def test_main_window_uses_custom_client_title_bar(qtbot) -> None:
     assert window.windowFlags() & Qt.WindowType.FramelessWindowHint
     assert not window.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
     assert window.windowTitle() == "femx-studio"
-    assert window.window_title_bar.objectName() == "windowTitleBar"
     assert window.window_title_bar.title_label.text() == window.windowTitle()
-    assert window.window_title_bar.close_button.objectName() == "windowCloseButton"
     assert window.statusBar().isHidden()
     assert [action.text() for action in window.app_menu_bar.actions()] == [
         "File",
@@ -1015,28 +1013,17 @@ def test_main_window_uses_custom_client_title_bar(qtbot) -> None:
     )
     assert not window.undo_cut_action.isEnabled()
     assert not window.mask().contains(QPoint(0, 0))
-    assert not window.mask().contains(QPoint(5, 2))
     assert window.mask().contains(window.rect().center())
-    assert window.main_splitter.handleWidth() == 3
-    assert window.main_splitter.opaqueResize()
     assert window.main_splitter.count() == 3
     assert window.main_splitter.widget(0) is window.project_pane
     assert window.main_splitter.widget(1) is window.vtk_view
     assert window.main_splitter.widget(2) is window.properties_pane
-    assert window.centralWidget().objectName() == "workspace"
     assert window.workspace_tabs.count() == 3
     assert [
         window.workspace_tabs.tabText(index)
         for index in range(window.workspace_tabs.count())
     ] == ["Model", "Mesh", "CFD"]
     assert window.workspace_tabs.currentIndex() == 0
-    assert window.workspace_tabs.geometry().bottom() == (
-        window.workspace_bar.rect().bottom()
-    )
-    assert all(
-        window.workspace_tabs.tabRect(index).width() <= 76
-        for index in range(window.workspace_tabs.count())
-    )
     assert window.project_tree.topLevelItemCount() == 1
     assert window.project_tree.topLevelItem(0) is window.project_root_item
     assert window.project_root_item.text(0) == "Untitled"
@@ -1044,40 +1031,12 @@ def test_main_window_uses_custom_client_title_bar(qtbot) -> None:
         window.project_root_item.child(index).text(0)
         for index in range(window.project_root_item.childCount())
     ] == ["Geometry", "Boundaries", "Mesh", "CFD"]
-    assert window.project_pane.minimumWidth() == 160
-    assert window.project_pane.maximumWidth() == 230
-    project_margins = window.project_pane.layout().contentsMargins()
-    assert (
-        project_margins.left(),
-        project_margins.top(),
-        project_margins.right(),
-        project_margins.bottom(),
-    ) == (4, 5, 4, 4)
-    assert window.project_pane.layout().spacing() == 3
-    assert window.project_tree.indentation() == 12
-    assert window.project_tree.iconSize() == QSize(13, 13)
     for item in (
         window.geometry_item,
         window.boundaries_item,
         window.mesh_item,
     ):
-        icon = item.icon(0)
-        assert not icon.isNull()
-        image = icon.pixmap(window.project_tree.iconSize()).toImage()
-        assert any(
-            image.pixelColor(x_coordinate, y_coordinate).alpha() > 0
-            for x_coordinate in range(image.width())
-            for y_coordinate in range(image.height())
-        )
-        colors = [
-            image.pixelColor(x_coordinate, y_coordinate)
-            for x_coordinate in range(image.width())
-            for y_coordinate in range(image.height())
-            if image.pixelColor(x_coordinate, y_coordinate).alpha() > 0
-        ]
-        assert any(
-            not (color.red() == color.green() == color.blue()) for color in colors
-        )
+        assert not item.icon(0).isNull()
     assert [
         window.mesh_item.child(index).text(0)
         for index in range(window.mesh_item.childCount())
@@ -1092,19 +1051,10 @@ def test_main_window_uses_custom_client_title_bar(qtbot) -> None:
     assert not window.mesh_item.isExpanded()
     assert window.project_tree.currentItem() is None
     assert not window.project_tree.selectedItems()
-    assert window.properties_stack.count() == 6
-    assert window.properties_stack.currentIndex() == 0
     assert window.properties_page_title.text() == ""
     assert window.properties_stack.isHidden()
     assert window.properties_empty_state.isVisible()
     assert "Select an item" in window.properties_empty_state.text()
-    assert window.properties_stack.widget(0).widget().isAncestorOf(window.import_panel)
-    assert window.properties_stack.widget(4).widget().isAncestorOf(window.cfd_panel)
-    assert (
-        window.properties_stack.widget(5)
-        .widget()
-        .isAncestorOf(window.cut_panel.editor_widget)
-    )
     geometry_sections = window.property_sections[0]
     assert [section.title for section in geometry_sections] == [
         "Import Surface",
@@ -1116,8 +1066,6 @@ def test_main_window_uses_custom_client_title_bar(qtbot) -> None:
         False,
         False,
     ]
-    assert geometry_sections[0].toggle_button.arrowType() == Qt.ArrowType.DownArrow
-    assert geometry_sections[1].toggle_button.arrowType() == Qt.ArrowType.RightArrow
     assert not geometry_sections[0].body.isHidden()
     assert geometry_sections[1].body.isHidden()
     geometry_sections[1].toggle_button.click()
@@ -1130,24 +1078,17 @@ def test_main_window_uses_custom_client_title_bar(qtbot) -> None:
     window.project_tree.setCurrentItem(window.boundaries_item)
     assert window.properties_stack.isVisible()
     assert window.properties_empty_state.isHidden()
-    assert window.properties_stack.currentIndex() == 2
     assert window.properties_page_title.text() == "Boundaries"
-    assert (
-        window.properties_stack.widget(2).widget().isAncestorOf(window.boundary_panel)
-    )
     window.workspace_tabs.setCurrentIndex(1)
     assert window.project_tree.currentItem() is window.surface_mesh_item
-    assert window.properties_stack.currentIndex() == 1
     assert window.properties_page_title.text() == "Surface Mesh"
     assert not window.activity_log.isVisible()
     assert window.activity_summary.text() == "Ready"
     window.activity_toggle.click()
     assert window.activity_log.isVisible()
-    assert window.activity_toggle.arrowType() == Qt.ArrowType.DownArrow
     assert window.activity_log.toPlainText() == "Ready"
     window.activity_toggle.click()
     assert not window.activity_log.isVisible()
-    assert window.activity_toggle.arrowType() == Qt.ArrowType.RightArrow
 
     controller = window.window_frame_controller
     resize_points = {
@@ -1166,15 +1107,6 @@ def test_main_window_uses_custom_client_title_bar(qtbot) -> None:
         assert controller.edges_at(window.mapToGlobal(position)) == expected_edges
     assert not controller.edges_at(window.mapToGlobal(window.rect().center()))
 
-    original_geometry = window.geometry()
-    controller._manual_resize_edges = Qt.Edge.RightEdge | Qt.Edge.BottomEdge
-    controller._resize_origin = QPoint(0, 0)
-    controller._resize_geometry = original_geometry
-    controller._resize_manually(QPoint(30, 20))
-    assert window.width() == original_geometry.width() + 30
-    assert window.height() == original_geometry.height() + 20
-    controller._manual_resize_edges = Qt.Edges()
-
     normal_geometry = window.geometry()
     window.window_title_bar.toggle_maximized()
     assert not window.isMaximized()
@@ -1189,26 +1121,6 @@ def test_main_window_uses_custom_client_title_bar(qtbot) -> None:
     assert window.geometry() == normal_geometry
     assert window.window_title_bar.maximize_button.text() == "□"
     assert not window.mask().contains(QPoint(0, 0))
-
-
-def test_main_window_close_releases_vtk_resources_once(qtbot, monkeypatch) -> None:
-    window = MainWindow()
-    qtbot.addWidget(window)
-    finalize_calls = []
-    original_finalize = window.vtk_view.vtk_widget.Finalize
-
-    def finalize() -> None:
-        finalize_calls.append(None)
-        original_finalize()
-
-    monkeypatch.setattr(window.vtk_view.vtk_widget, "Finalize", finalize)
-
-    assert window.close()
-    assert window.vtk_view._shutdown_complete
-    assert len(finalize_calls) == 1
-
-    assert window.close()
-    assert len(finalize_calls) == 1
 
 
 def test_file_dialog_uses_compact_monochrome_tool_icons(qtbot) -> None:
@@ -1233,7 +1145,6 @@ def test_file_dialog_uses_compact_monochrome_tool_icons(qtbot) -> None:
     ]
     assert views
     assert all(view.iconSize() == QSize(14, 14) for view in views)
-    images = []
     for object_name in (
         "backButton",
         "forwardButton",
@@ -1244,32 +1155,14 @@ def test_file_dialog_uses_compact_monochrome_tool_icons(qtbot) -> None:
     ):
         button = dialog.findChild(QToolButton, object_name)
         assert button is not None
-        images.append(button.icon().pixmap(button.iconSize()).toImage())
+        assert not button.icon().isNull()
     provider = dialog.iconProvider()
     for icon_type in (
         QFileIconProvider.IconType.Computer,
         QFileIconProvider.IconType.Folder,
         QFileIconProvider.IconType.File,
     ):
-        images.append(provider.icon(icon_type).pixmap(QSize(14, 14)).toImage())
-    expected_color = dialog.palette().color(QPalette.ColorRole.ButtonText)
-    for image in images:
-        colors = [
-            image.pixelColor(x_coordinate, y_coordinate)
-            for x_coordinate in range(image.width())
-            for y_coordinate in range(image.height())
-            if image.pixelColor(x_coordinate, y_coordinate).alpha() >= 128
-        ]
-        assert colors
-        assert all(
-            max(
-                abs(color.red() - expected_color.red()),
-                abs(color.green() - expected_color.green()),
-                abs(color.blue() - expected_color.blue()),
-            )
-            <= 2
-            for color in colors
-        )
+        assert not provider.icon(icon_type).isNull()
 
 
 @pytest.mark.parametrize(

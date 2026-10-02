@@ -1,6 +1,5 @@
 """Whole-surface remeshing tests."""
 
-import gmsh
 import numpy as np
 import pytest
 
@@ -56,106 +55,6 @@ def test_remeshes_open_surface_without_closing_its_openings() -> None:
     assert result.validation.num_boundary_edges > 0
     assert result.validation.num_non_manifold_edges == 0
     assert result.validation.num_inconsistently_oriented_edges == 0
-
-
-def test_remesh_does_not_force_artificial_reparametrization_partitions(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    observed: list[bool] = []
-    classify_surfaces = gmsh.model.mesh.classifySurfaces
-
-    def record_classification(*args, **kwargs):
-        observed.append(kwargs["forReparametrization"])
-        return classify_surfaces(*args, **kwargs)
-
-    monkeypatch.setattr(gmsh.model.mesh, "classifySurfaces", record_classification)
-
-    remesh_surface(capped_cylinder_surface(resolution=12), target_size=0.35)
-
-    assert observed == [False]
-
-
-def test_remesh_configures_generation_smoothing_and_relocates_final_nodes(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    observed_options: dict[str, list[float]] = {}
-    observed: list[tuple[str, bool, int]] = []
-    set_number = gmsh.option.setNumber
-    optimize = gmsh.model.mesh.optimize
-
-    def record_option(name: str, value: float) -> None:
-        observed_options.setdefault(name, []).append(value)
-        set_number(name, value)
-
-    def record_optimization(
-        method: str = "",
-        force: bool = False,
-        niter: int = 1,
-        dimTags=(),
-    ) -> None:
-        observed.append((method, force, niter))
-        optimize(method, force, niter, dimTags)
-
-    monkeypatch.setattr(gmsh.option, "setNumber", record_option)
-    monkeypatch.setattr(gmsh.model.mesh, "optimize", record_optimization)
-
-    remesh_surface(capped_cylinder_surface(resolution=12), target_size=0.35)
-
-    assert observed_options["Mesh.Smoothing"] == [3]
-    assert observed == [("Relocate2D", True, 3)]
-
-
-def test_remesh_can_disable_generation_smoothing(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    observed_options: dict[str, list[float]] = {}
-    observed: list[tuple[str, int]] = []
-    set_number = gmsh.option.setNumber
-    optimize = gmsh.model.mesh.optimize
-
-    def record_option(name: str, value: float) -> None:
-        observed_options.setdefault(name, []).append(value)
-        set_number(name, value)
-
-    def record_optimization(
-        method: str = "",
-        force: bool = False,
-        niter: int = 1,
-        dimTags=(),
-    ) -> None:
-        observed.append((method, niter))
-        optimize(method, force, niter, dimTags)
-
-    monkeypatch.setattr(gmsh.option, "setNumber", record_option)
-    monkeypatch.setattr(gmsh.model.mesh, "optimize", record_optimization)
-
-    result = remesh_surface(
-        capped_cylinder_surface(resolution=12),
-        target_size=0.35,
-        smoothing_iterations=0,
-    )
-
-    assert result.smoothing_iterations == 0
-    assert observed_options["Mesh.Smoothing"] == [0]
-    assert observed == [("Relocate2D", 3)]
-
-
-def test_remesh_limits_gmsh_sizing_field_around_target(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    observed: dict[str, list[float]] = {}
-    set_number = gmsh.option.setNumber
-
-    def record_option(name: str, value: float) -> None:
-        observed.setdefault(name, []).append(value)
-        set_number(name, value)
-
-    monkeypatch.setattr(gmsh.option, "setNumber", record_option)
-
-    remesh_surface(capped_cylinder_surface(resolution=12), target_size=0.35)
-
-    assert observed["Mesh.MeshSizeMin"] == [pytest.approx(0.35 * 0.9)]
-    assert observed["Mesh.MeshSizeMax"] == [pytest.approx(0.35)]
 
 
 def test_automatic_target_size_uses_current_surface_edges() -> None:

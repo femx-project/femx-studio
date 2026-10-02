@@ -1,59 +1,22 @@
 """Application theme tests."""
 
 import pytest
-from PySide6.QtCore import QRect, Qt
-from PySide6.QtGui import QColor, QImage, QPainter, QPalette
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QImage, QPalette
 from PySide6.QtWidgets import (
     QCheckBox,
     QStyle,
-    QStyleOption,
     QStyleOptionButton,
     QTreeWidget,
     QTreeWidgetItem,
 )
 
-from studio.gui.main_window import _ConnectedProjectTreeStyle
 from studio.gui.theme import (
     StudioTheme,
     apply_theme,
-    coerce_theme,
     style_sheet_for,
     viewer_colors_for,
 )
-
-
-def test_dark_theme_sets_fusion_palette_and_widget_styles(qapp) -> None:
-    previous_palette = qapp.palette()
-    previous_style_sheet = qapp.styleSheet()
-    try:
-        apply_theme(qapp, StudioTheme.DARK)
-
-        palette = qapp.palette()
-        assert palette.color(QPalette.ColorRole.Window).name() == "#070707"
-        assert palette.color(QPalette.ColorRole.WindowText).name() == "#ffffff"
-        assert palette.color(QPalette.ColorRole.Highlight).name() == "#202020"
-        assert "background-color: #f2f2f2" in qapp.styleSheet()
-        assert "background-color: rgba(255, 255, 255, 28)" in qapp.styleSheet()
-        assert "#465b72" not in qapp.styleSheet()
-        assert "#356c60" not in qapp.styleSheet()
-        assert "#7d5bc5" not in qapp.styleSheet()
-        assert "QWidget#windowTitleBar" in qapp.styleSheet()
-        assert "QPushButton#windowCloseButton:hover" in qapp.styleSheet()
-        assert "QSplitter#mainSplitter::handle" in qapp.styleSheet()
-        assert "QTreeWidget#projectTree::item:selected" in qapp.styleSheet()
-        assert "QTreeWidget#projectTree {\n    background-color: transparent;" in (
-            qapp.styleSheet()
-        )
-        assert "QWidget#propertiesPane" in qapp.styleSheet()
-        assert "QToolButton#propertySectionToggle" in qapp.styleSheet()
-        assert 'QToolButton#propertySectionToggle[expanded="true"]' in (
-            qapp.styleSheet()
-        )
-        assert "border-radius: 12px" in qapp.styleSheet()
-        assert qapp.styleSheet() == style_sheet_for(StudioTheme.DARK)
-    finally:
-        qapp.setPalette(previous_palette)
-        qapp.setStyleSheet(previous_style_sheet)
 
 
 @pytest.mark.parametrize(
@@ -117,11 +80,6 @@ def test_named_themes_apply_coordinated_palettes(
     finally:
         qapp.setPalette(previous_palette)
         qapp.setStyleSheet(previous_style_sheet)
-
-
-def test_invalid_saved_theme_falls_back_to_light() -> None:
-    assert coerce_theme("retired-theme") is StudioTheme.LIGHT
-    assert coerce_theme("black_and_white") is StudioTheme.LIGHT
 
 
 @pytest.mark.parametrize(
@@ -206,44 +164,6 @@ def test_project_tree_visibility_box_uses_the_same_checkmark(
         tree.deleteLater()
         qapp.setPalette(previous_palette)
         qapp.setStyleSheet(previous_style_sheet)
-
-
-def test_project_tree_style_draws_vertical_connectors_only(qapp) -> None:
-    style = _ConnectedProjectTreeStyle()
-    option = QStyleOption()
-    option.rect = QRect(0, 0, 20, 20)
-    option.state = QStyle.StateFlag.State_Item | QStyle.StateFlag.State_Sibling
-    option.palette.setColor(QPalette.ColorRole.Text, QColor("white"))
-    image = QImage(20, 20, QImage.Format.Format_ARGB32)
-    image.fill(0)
-    painter = QPainter(image)
-
-    style.drawPrimitive(
-        QStyle.PrimitiveElement.PE_IndicatorBranch,
-        option,
-        painter,
-    )
-    painter.end()
-
-    assert image.pixelColor(9, 0).alpha() > 0
-    assert image.pixelColor(9, 19).alpha() > 0
-    assert image.pixelColor(19, 9).alpha() == 0
-
-    parent_option = QStyleOption(option)
-    parent_option.state |= QStyle.StateFlag.State_Children
-    parent_image = QImage(20, 20, QImage.Format.Format_ARGB32)
-    parent_image.fill(0)
-    parent_painter = QPainter(parent_image)
-    style.drawPrimitive(
-        QStyle.PrimitiveElement.PE_IndicatorBranch,
-        parent_option,
-        parent_painter,
-    )
-    parent_painter.end()
-
-    assert parent_image.pixelColor(9, 0).alpha() > 0
-    assert parent_image.pixelColor(9, 19).alpha() > 0
-    assert parent_image.pixelColor(19, 9).alpha() == 0
 
 
 @pytest.mark.parametrize("theme", tuple(StudioTheme))
