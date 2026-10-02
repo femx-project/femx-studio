@@ -13,8 +13,8 @@ forward CFD execution with femx-cfd.
 
 ## Development setup
 
-Create the tested Conda environment, which includes femx v0.9.0 and femx-cfd
-v0.6.2:
+Create the tested Conda environment, which includes femx v0.9.1 and femx-cfd
+v0.6.3:
 
 ```bash
 conda env create --file environment.yml
