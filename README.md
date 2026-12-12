@@ -3,6 +3,8 @@
 Desktop GUI for vascular surface preprocessing, volume-mesh generation, and
 forward CFD execution with femx-cfd.
 
+![Screenshot of the femx-studio GUI](docs/images/femx-studio-gui.png)
+
 ## Workflow
 
 1. Open one or more STL/PLY surfaces or tagged Gmsh volume meshes.
